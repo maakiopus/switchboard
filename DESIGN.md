@@ -189,10 +189,12 @@ ids, paths, and tabular figures (`font-variant-numeric: tabular-nums`).
   space above a panel heading than below it. Sections separate with a 1px
   border, never a gap of cards.
 - Tables live in bordered, rounded containers on the surface colour. Wide
-  tables keep fixed column grids per group (Models, Providers, Auto routes)
-  so columns never jump between groups; under 700px the wide tables stack
-  into ruled entries instead of scrolling sideways at page level. The Routing
-  candidate tables scroll inside their container on phones.
+  tables keep fixed column grids per group (Models, Auto routes, routing
+  candidates, AA boards, overview providers) so columns never jump between
+  groups; long cells ellipsise with the fixed tooltip layer. Under 700px, wide
+  tables either stack into ruled entries (Auto routes, Models) or scroll
+  inside their own container with a minimum table width — the page itself
+  never scrolls sideways.
 - The live probe feed stays a fixed panel (bottom sheet on narrow screens);
   its rows patch in place and never re-render the route.
 
@@ -251,12 +253,20 @@ accent.
   (last 30 per candidate, oldest first), green/red, with a tooltip naming the
   count. It shows only outcomes the router actually observed this run; no
   fabricated uptime history.
-- **Routing page** — policy controls (failover switch, max attempts,
-  first-token timeout) with an explicit save; failover counters; per-auto-route
-  candidate tables (model, provider, score, state, latency, success, strip,
-  "why this order"); same-id duplicate-provider tables; a filterable candidate
-  health table; and the recent failover event list. Cooldowns read as
-  `cooldown 5m`, never as a bare colour.
+- **Routing page** (merged with the former Rankings page) — policy controls
+  (failover switch, max attempts, first-token timeout) with an explicit save
+  and failover counters in one panel; Auto routes config with a small
+  **View AA rankings** toggle that lazily opens the AA boards panel directly
+  below it; per-auto-route candidate tables; same-id duplicate-provider
+  tables; a filterable candidate health table; and the recent failover event
+  list. All candidate tables share one fixed grid (model, provider, score,
+  state, latency, success, recent strip, "why this order"; last error rides
+  under *Why*). Cooldowns read as `cooldown 5m`, never as a bare colour.
+- **Overview** — three grouped panels: Providers (fixed-grid ledger +
+  up/down/hidden counts), Traffic and routing (requests, attempts/served/
+  failed, success %, failovers, cooled, auto-route count), and Scores, checks
+  and access (AA tier/matched/budget, probe checks, tokens, bot), each with
+  its own action buttons into Routing.
 - **Modal** — centred surface card, blurred scrim, focus trapped and restored,
   Escape closes. Danger confirms use the solid red button; the close icon is
   drawn SVG.

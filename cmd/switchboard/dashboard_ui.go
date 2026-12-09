@@ -131,11 +131,11 @@ textarea.inp{height:auto; padding:8px 10px; font-family:var(--mono); font-size:1
 .status-pill.warn .dot{background:var(--amber)}
 .status-pill.bad .dot{background:var(--red)}
 .live{display:flex; align-items:center; gap:7px; font-family:var(--mono); font-size:11px; color:var(--muted); margin-right:4px}
-.content{padding:20px 30px 60px; max-width:1320px}
-.view{display:flex; flex-direction:column; gap:var(--gap); animation:enter .18s cubic-bezier(.2,.7,.2,1) both}
+.content{padding:20px 30px 60px; max-width:1320px; min-width:0}
+.view{display:flex; flex-direction:column; gap:var(--gap); min-width:0; animation:enter .18s cubic-bezier(.2,.7,.2,1) both}
 @keyframes enter{from{opacity:0; transform:translateY(4px)}to{opacity:1; transform:none}}
 @media (prefers-reduced-motion: reduce){.view{animation:none}}
-section.panel{border-top:1px solid var(--border); padding-top:12px}
+section.panel{border-top:1px solid var(--border); padding-top:12px; min-width:0}
 .panel-head{display:flex; align-items:baseline; justify-content:space-between; gap:14px; margin-bottom:8px}
 .panel-head h2{font-size:13px; font-weight:650; letter-spacing:.02em}
 .panel-head .tools{display:flex; align-items:center; gap:8px}
@@ -148,7 +148,8 @@ section.panel{border-top:1px solid var(--border); padding-top:12px}
 .loading{padding:28px 0; display:flex; align-items:center; gap:9px; color:var(--muted); font-size:12px}
 
 /* ————— tables: bordered surface containers, ruled rows ————— */
-.tbl-wrap{overflow-x:auto; border:1px solid var(--border); border-radius:10px; background:var(--surface)}
+.tbl-wrap{overflow-x:auto; max-width:100%; border:1px solid var(--border); border-radius:10px; background:var(--surface)}
+.ellip{display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0}
 table.tbl{width:100%; border-collapse:collapse; font-size:12.5px}
 table.tbl caption{text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.09em; color:var(--muted); padding:0 0 6px}
 .tbl th{text-align:left; font-size:10.5px; text-transform:uppercase; letter-spacing:.09em; color:var(--subtle); font-weight:650; padding:8px 12px 8px 12px; border-bottom:1px solid var(--border-strong); white-space:nowrap}
@@ -279,12 +280,40 @@ table.tbl.model-tbl th:nth-child(7),table.tbl.model-tbl td:nth-child(7){width:14
 .model-head .model-id{flex:1; min-width:0; font-size:12px}
 .model-head .mark{flex:none}
 .model-actions{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:7px}
-table.tbl.route-tbl{table-layout:fixed}
-table.tbl.route-tbl th:nth-child(1){width:52px}
-table.tbl.route-tbl th:nth-child(2){width:190px}
+table.tbl.route-tbl{table-layout:fixed; min-width:560px}
+table.tbl.route-tbl th:nth-child(1){width:48px}
+table.tbl.route-tbl th:nth-child(2){width:20%}
 table.tbl.route-tbl th:nth-child(3){width:150px}
-table.tbl.route-tbl th:nth-child(4){width:132px}
+table.tbl.route-tbl th:nth-child(4){width:120px}
 table.tbl.route-tbl th:nth-child(5){width:auto}
+/* shared fixed grids: routing candidates, AA boards, overview providers.
+   min-width keeps the page free of sideways scroll on phones — the table
+   scrolls inside its own bordered container instead. */
+table.tbl.cand-tbl{table-layout:fixed; min-width:680px}
+table.tbl.cand-tbl th:nth-child(1),table.tbl.cand-tbl td:nth-child(1){width:24%}
+table.tbl.cand-tbl th:nth-child(2),table.tbl.cand-tbl td:nth-child(2){width:14%}
+table.tbl.cand-tbl th:nth-child(3),table.tbl.cand-tbl td:nth-child(3){width:7%}
+table.tbl.cand-tbl th:nth-child(4),table.tbl.cand-tbl td:nth-child(4){width:13%}
+table.tbl.cand-tbl th:nth-child(5),table.tbl.cand-tbl td:nth-child(5){width:8%}
+table.tbl.cand-tbl th:nth-child(6),table.tbl.cand-tbl td:nth-child(6){width:10%}
+table.tbl.cand-tbl th:nth-child(7),table.tbl.cand-tbl td:nth-child(7){width:8%}
+table.tbl.cand-tbl th:nth-child(8),table.tbl.cand-tbl td:nth-child(8){width:auto}
+table.tbl.cand-tbl th,table.tbl.cand-tbl td{overflow:hidden}
+table.tbl.board-tbl{table-layout:fixed; min-width:560px}
+table.tbl.board-tbl th:nth-child(1),table.tbl.board-tbl td:nth-child(1){width:56px}
+table.tbl.board-tbl th:nth-child(2),table.tbl.board-tbl td:nth-child(2){width:36%}
+table.tbl.board-tbl th:nth-child(3),table.tbl.board-tbl td:nth-child(3){width:90px}
+table.tbl.board-tbl th:nth-child(4),table.tbl.board-tbl td:nth-child(4){width:170px}
+table.tbl.board-tbl th:nth-child(5),table.tbl.board-tbl td:nth-child(5){width:auto}
+table.tbl.board-tbl th,table.tbl.board-tbl td{overflow:hidden}
+table.tbl.ov-tbl{table-layout:fixed; min-width:480px}
+table.tbl.ov-tbl th:nth-child(1),table.tbl.ov-tbl td:nth-child(1){width:48px}
+table.tbl.ov-tbl th:nth-child(2),table.tbl.ov-tbl td:nth-child(2){width:auto}
+table.tbl.ov-tbl th:nth-child(3),table.tbl.ov-tbl td:nth-child(3){width:150px}
+table.tbl.ov-tbl th:nth-child(4),table.tbl.ov-tbl td:nth-child(4){width:90px}
+table.tbl.ov-tbl th,table.tbl.ov-tbl td{overflow:hidden}
+.cand-why{overflow-wrap:anywhere}
+.cand-err{display:block; margin-top:2px}
 table.tbl.route-tbl th,table.tbl.route-tbl td{overflow:hidden}
 .route-tbl td{padding:6px 12px}
 .route-score{width:104px; height:30px; padding:0 8px}
@@ -460,7 +489,6 @@ dl.prov-stats dd{margin:0; font-weight:600; font-size:13px; overflow-wrap:anywhe
       <a href="#models" data-route="models"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 2l5 2.6-5 2.6-5-2.6L8 2z"/><path d="M3 8.2l5 2.6 5-2.6M3 11.2l5 2.6 5-2.6"/></svg>Models</a>
       <a href="#tokens" data-route="tokens"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="5" cy="8" r="2.6"/><path d="M8 8h6M12 8v2"/></svg>Tokens</a>
       <a href="#aliases" data-route="aliases"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M2 4h5l2 3h5M2 12h5l2-3"/></svg>Aliases</a>
-      <a href="#rankings" data-route="rankings"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 13V7M8 13V3M13 13V9"/></svg>Rankings</a>
       <a href="#devices" data-route="devices"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="3" width="9" height="7"/><path d="M4 13h6M11 6h3v7h-3"/></svg>Devices</a>
       <a href="#events" data-route="events"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 3h10M3 8h10M3 13h6"/></svg>Events</a>
       <a href="#settings" data-route="settings"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="2.4"/><path d="M8 2v2M8 12v2M2 8h2M12 8h2"/></svg>Settings</a>
@@ -726,24 +754,58 @@ function fp(){
 var state = {
   fp: "", session: null, route: "overview", seq: 0,
   tokens: [], providers: [], aliasesData: null, models: {filter: ""},
-  rankings: {data: null, boardKey: "", limit: 25, auto: false, minScore: "", hideDisabled: false},
+  rankings: {data: null, boardKey: "", limit: 25, auto: false, minScore: "", hideDisabled: false, open: false, scrollBoards: false},
   routing: {filter: ""},
   loggingIn: null, pollTimer: null
 };
 var lastMobile = window.matchMedia("(max-width:700px)").matches;
-var ROUTES = ["overview", "providers", "routing", "models", "tokens", "aliases", "rankings", "devices", "events", "settings"];
+var ROUTES = ["overview", "providers", "routing", "models", "tokens", "aliases", "devices", "events", "settings"];
 var TITLES = {
   overview: ["Overview", "system state, traffic and instruments"],
   providers: ["Providers", "merge order and catalog visibility"],
-  routing: ["Routing", "heuristic failover, candidate health and cooldowns"],
+  routing: ["Routing", "failover health, auto routes and AA boards"],
   models: ["Models", "catalog entries, hidden models and AA slug overrides"],
   tokens: ["Tokens", "client credentials and their traffic"],
   aliases: ["Aliases", "proxy model id to Artificial Analysis slug"],
-  rankings: ["Rankings", "Artificial Analysis boards for served models"],
   devices: ["Devices", "browsers trusted by password + Discord approval"],
   events: ["Events", "audit trail, mirrored to Discord"],
   settings: ["Settings", "runtime configuration"]
 };
+// Old #rankings links land on the merged Routing page with boards open.
+function routeFromHash(){
+  var h = location.hash.slice(1);
+  if (h === "rankings") { state.rankings.open = true; state.rankings.scrollBoards = true; return "routing"; }
+  return ROUTES.indexOf(h) >= 0 ? h : "overview";
+}
+// From Overview: jump to Routing with the AA boards open.
+function gotoBoards(){
+  state.rankings.open = true;
+  state.rankings.scrollBoards = true;
+  if (state.route === "routing") { openBoardsNow(); return; }
+  location.hash = "#routing";
+}
+// Force-open boards on the already-mounted Routing page. Must go through the
+// stored force-open handler: simulating a toggle click after pre-setting
+// state.rankings.open would flip it straight back closed.
+function openBoardsNow(){
+  state.rankings.open = true;
+  if (state.rankings.forceOpenBoards) {
+    state.rankings.forceOpenBoards(true);
+  } else {
+    var btn = document.querySelector("[data-boards-toggle]");
+    if (btn && btn.getAttribute("aria-expanded") !== "true") {
+      state.rankings.open = false; // the click handler flips it open
+      btn.click();
+    }
+  }
+  if (state.rankings.scrollBoards) {
+    state.rankings.scrollBoards = false;
+    setTimeout(function () {
+      var sec = document.getElementById("boards-panel");
+      if (sec) sec.scrollIntoView({block:"start"});
+    }, 0);
+  }
+}
 
 function ApiError(status, data){ this.status = status; this.data = data || {}; this.message = apiErrorMessage(this); }
 ApiError.prototype = Object.create(Error.prototype);
@@ -1055,8 +1117,10 @@ function enterApp(){
   $("#boot").hidden = true;
   $("#login").hidden = true;
   $("#app").hidden = false;
-  if (!location.hash || ROUTES.indexOf(location.hash.slice(1)) < 0) location.hash = "#overview";
-  state.route = location.hash.slice(1);
+  state.route = routeFromHash();
+  if (location.hash.slice(1) !== state.route) {
+    try { history.replaceState(null, "", "#" + state.route); } catch (err) {}
+  }
   markNav();
   renderRoute();
 }
@@ -1093,9 +1157,15 @@ function markNav(){
   $("#page-sub").textContent = t[1];
 }
 function onHashChange(){
-  var next = location.hash.slice(1);
-  if (ROUTES.indexOf(next) < 0) next = "overview";
-  if (next === state.route) return;
+  var next = routeFromHash();
+  if (next === state.route) {
+    // Already on Routing: a #rankings jump only opens the boards panel.
+    if (next === "routing" && state.rankings.open) {
+      openBoardsNow();
+      try { history.replaceState(null, "", "#routing"); } catch (err) {}
+    }
+    return;
+  }
   closeModal();
   state.route = next; markNav(); renderRoute();
 }
@@ -1205,7 +1275,8 @@ async function renderRoute(){
     } else if (route === "providers") {
       node = mountProviders((await api("/providers")).providers || []);
     } else if (route === "routing") {
-      node = mountRouting(await api("/routing"));
+      var rr = await Promise.all([api("/routing"), api("/autoroutes")]);
+      node = mountRouting(rr[0], rr[1]);
     } else if (route === "models") {
       node = mountModels(await api("/models"));
     } else if (route === "tokens") {
@@ -1213,12 +1284,6 @@ async function renderRoute(){
       node = mountTokens(state.tokens);
     } else if (route === "aliases") {
       node = mountAliases(await api("/aliases"));
-    } else if (route === "rankings") {
-      var rr = await Promise.all([
-        api("/rankings?category=all&limit=" + encodeURIComponent(String(state.rankings.limit)) + "&include_auto=1"),
-        api("/autoroutes")
-      ]);
-      node = mountRankings(rr[0], rr[1]);
     } else if (route === "devices") {
       node = mountDevices(await api("/devices"));
     } else if (route === "events") {
@@ -1255,43 +1320,68 @@ function mountOverview(data){
     var status = u.hidden ? "idle" : (!up ? "down" : (u.models > 0 ? "up" : "warn"));
     return [
       el("span", {class:"catno"}, "U" + ("0" + (i + 1)).slice(-2)),
-      el("div", {class:"cell-main"}, el("span", {class:"name"}, fmtString(u.name)),
+      el("div", {class:"cell-main"}, el("span", {class:"name ellip", "data-tip":fmtString(u.name), tabindex:"0"}, fmtString(u.name)),
         el("span", {class:"sub"}, fmtString(u.addr) === fmtString(u.name) ? originWord(u) : fmtString(u.addr) + " · " + originWord(u))),
       statusMark(status, stateName),
       el("span", {class:"num"}, fmtNum(u.models))
     ];
   });
+  var upN = upstreams.filter(function (u) { return !u.hidden && u.up !== false; }).length;
+  var downN = upstreams.filter(function (u) { return !u.hidden && u.up === false; }).length;
   view.appendChild(el("section", {class:"panel"},
     el("div", {class:"panel-head"},
-      el("h2", null, "Upstream ledger"),
-      el("div", {class:"tools"}, el("span", {class:"badge-num"}, upstreams.length + " providers"))),
+      el("h2", null, "Providers"),
+      el("div", {class:"tools"},
+        el("span", {class:"badge-num"}, upN + " up · " + downN + " down · " + fmtNum(proxy.hidden_providers) + " hidden"),
+        el("button", {type:"button", class:"btn ghost sm", onclick:function(){ refreshTarget("catalog"); }}, "Re-read catalog"))),
     dataTable(null, ["No.", "Provider", "State", "Models"],
-      upRows.length ? upRows : [emptyStateRow(4, "No upstreams discovered.")], {right: [3]})
+      upRows.length ? upRows : [emptyStateRow(4, "No upstreams discovered.")], {right: [3], className: "ov-tbl"})
   ));
 
-  var cacheAge = rankings.fetched_at ? relSeconds(rankings.age_seconds) + " old" : "not loaded";
+  var rt = data.routing || {};
+  var rtDone = (Number(rt.successes) || 0) + (Number(rt.failures) || 0);
+  var rtSuccess = rtDone ? Math.round(Number(rt.successes) * 100 / rtDone) + "%" : "—";
+  var routes = data.autoroutes || {};
   var traffic = el("dl", {class:"spec"},
-    el("div", null, el("dt", null, "Requests total"), el("dd", {class:"num"}, fmtNum(proxy.requests_total))),
     el("div", null, el("dt", null, "Requests today"), el("dd", {class:"num"}, fmtNum(proxy.requests_24h))),
+    el("div", null, el("dt", null, "Requests total"), el("dd", {class:"num"}, fmtNum(proxy.requests_total))),
     el("div", null, el("dt", null, "Models served"), el("dd", {class:"num"}, fmtNum(proxy.models) + " / " + fmtNum(proxy.models_total || proxy.models))),
     el("div", null, el("dt", null, "Hidden models"), el("dd", {class:"num"}, fmtNum(proxy.hidden_models))),
-    el("div", null, el("dt", null, "Hidden providers"), el("dd", {class:"num"}, fmtNum(proxy.hidden_providers))),
-    el("div", null, el("dt", null, "API tokens"), el("dd", {class:"num"}, fmtNum(tokens.active) + " active / " + fmtNum(tokens.total))),
-    el("div", null, el("dt", null, "Bot"), el("dd", null, discord.enabled ? ((discord.connected ? "connected" : "offline") + " · " + fmtString(discord.channel)) : "disabled")),
+    el("div", null, el("dt", null, "Attempts"), el("dd", {class:"num"}, fmtNum(rt.attempts))),
+    el("div", null, el("dt", null, "Served"), el("dd", {class:"num"}, fmtNum(rt.successes))),
+    el("div", null, el("dt", null, "Failed"), el("dd", {class:"num"}, fmtNum(rt.failures))),
+    el("div", null, el("dt", null, "Success"), el("dd", {class:"num"}, rtSuccess)),
+    el("div", null, el("dt", null, "Failovers"), el("dd", {class:"num"}, fmtNum(rt.failovers))),
+    el("div", null, el("dt", null, "Cooled now"), el("dd", {class:"num"}, fmtNum(rt.cooled_now))),
+    el("div", null, el("dt", null, "Failover"), el("dd", {class:"num"}, rt.enabled ? "on" : "off")),
+    el("div", null, el("dt", null, "Auto routes"), el("dd", {class:"num"},
+      routes.total ? fmtNum(routes.enabled) + " on / " + fmtNum(routes.total) : "—")));
+  view.appendChild(el("section", {class:"panel"},
+    el("div", {class:"panel-head"}, el("h2", null, "Traffic and routing"),
+      el("div", {class:"tools"}, el("button", {type:"button", class:"btn ghost sm", onclick:function(){ location.hash = "#routing"; }}, "Open routing"))),
+    traffic));
+
+  var cacheAge = rankings.fetched_at ? relSeconds(rankings.age_seconds) + " old" : "not loaded";
+  var matchedPct = rankings.catalog ? Math.round(Number(rankings.matched || 0) * 100 / Number(rankings.catalog)) + "%" : "—";
+  var scoresItems = [
     el("div", null, el("dt", null, "AA dataset"), el("dd", null, rankings.fetched_at ? (fmtString(rankings.tier) + " · " + cacheAge) : "not loaded")),
+    el("div", null, el("dt", null, "Models matched"), el("dd", {class:"num"}, fmtNum(rankings.matched) + " / " + fmtNum(rankings.catalog) + " · " + matchedPct)),
     el("div", null, el("dt", null, "AA budget left"), el("dd", {class:"num"}, fmtNum(rankings.budget_left))),
     el("div", null, el("dt", null, "Model checks"), el("dd", {class:"num"},
       fmtNum(probes.ok) + " ok / " + fmtNum(probes.failed) + " failed / " + fmtNum(probes.never) + " never")),
-    el("div", null, el("dt", null, "Failover"), el("dd", {class:"num"},
-      (data.routing && data.routing.enabled ? "on" : "off") + " · " + fmtNum(data.routing && data.routing.failovers) + " failovers")),
-    el("div", null, el("dt", null, "Cooled candidates"), el("dd", {class:"num"}, fmtNum(data.routing && data.routing.cooled_now))),
-    el("div", null, el("dt", null, "Models matched"), el("dd", {class:"num"}, fmtNum(rankings.matched) + " / " + fmtNum(rankings.catalog))));
-  var trafficTools = el("div", {class:"tools"},
-    el("button", {type:"button", class:"btn ghost sm", onclick:function(){ refreshTarget("catalog"); }}, "Re-read catalog"),
+    el("div", null, el("dt", null, "API tokens"), el("dd", {class:"num"}, fmtNum(tokens.active) + " active / " + fmtNum(tokens.total))),
+    el("div", null, el("dt", null, "Bot"), el("dd", null, discord.enabled ? ((discord.connected ? "connected" : "offline") + " · " + fmtString(discord.channel)) : "disabled"))
+  ];
+  if (rankings.benchmarks_models) {
+    scoresItems.splice(3, 0, el("div", null, el("dt", null, "Benchmarks"), el("dd", {class:"num"},
+      fmtNum(rankings.benchmarks_models) + " models · " + relSeconds(rankings.benchmarks_age_seconds) + " old")));
+  }
+  var scoresTools = el("div", {class:"tools"},
+    el("button", {type:"button", class:"btn ghost sm", onclick:function(){ gotoBoards(); }}, "View AA rankings"),
     el("button", {type:"button", class:"btn ghost sm", onclick:function(){ refreshTarget("aa"); }}, "Refresh scores"));
   view.appendChild(el("section", {class:"panel"},
-    el("div", {class:"panel-head"}, el("h2", null, "Traffic and instruments"), trafficTools),
-    traffic));
+    el("div", {class:"panel-head"}, el("h2", null, "Scores, checks and access"), scoresTools),
+    el("dl", {class:"spec"}, scoresItems)));
 
   $("#spine-meta").textContent = fmtNum(proxy.models) + " models · " + upstreams.length + " providers";
   var ps = pageStatusFrom(data);
@@ -2080,44 +2170,88 @@ function boardCategory(key){
   if (String(key).indexOf("auto-") !== 0) return "";
   return String(key).slice(5);
 }
-function mountRankings(data, routesData){
-  state.rankings.data = data;
+// Builds the Auto routes config panel and the (lazy) AA boards panel for the
+// merged Routing page. Boards fetch only when first opened.
+function mountRoutesBoards(routesData){
   var routes = Array.isArray(routesData && routesData.routes) ? routesData.routes : [];
   var available = Array.isArray(routesData && routesData.available) ? routesData.available : [];
   state.rankings.routes = routes;
   state.rankings.available = available;
-  var source = data.source || {};
 
-  var view = el("div", {class:"view"});
-  if (Array.isArray(data.warnings)) data.warnings.forEach(function (w) {
-    view.appendChild(el("div", {class:"note warn"}, statusMark("warn", "warning"), el("span", null, String(w))));
-  });
-
-  var metaBits = [
-    el("span", null, "tier " + fmtString(source.tier)),
-    el("span", null, "index v" + fmtString(source.index_version)),
-    el("span", null, "fetched " + fmtString(source.fetched_at ? fmtDate(source.fetched_at).textContent : "—")),
-    el("span", null, fmtNum(data.matched_models) + " / " + fmtNum(data.catalog_models) + " matched"),
-    el("span", null, "budget " + fmtNum(source.budget_left))
-  ];
-  if (source.benchmarks_models) {
-    metaBits.splice(3, 0, el("span", null, "benchmarks " + fmtNum(source.benchmarks_models) + " models · " + relSeconds(source.benchmarks_age_seconds) + " old"));
-  }
-  view.appendChild(el("section", {class:"panel"}, el("div", {class:"meta-strip"}, metaBits)));
-
-  // —— Auto routes: one row per capability, each with its own bar.
+  var warnHost = el("div", {class:"stack"});
+  var metaHost = el("div");
   var boardsHost = el("div");
   var routesHost = el("div");
-  view.appendChild(el("section", {class:"panel"},
+  var boardsPanel = el("section", {class:"panel", id:"boards-panel", hidden: !state.rankings.open},
+    warnHost, metaHost, boardsHost);
+  var boardsBtn = el("button", {type:"button", class:"btn ghost sm", "data-boards-toggle":"", "aria-expanded": String(!!state.rankings.open),
+    onclick:function(){ toggleBoards(); }}, state.rankings.open ? "Hide AA rankings" : "View AA rankings");
+  var routesPanel = el("section", {class:"panel"},
     el("div", {class:"panel-head"},
       el("h2", null, "Auto routes"),
-      el("div", {class:"tools"}, el("span", {class:"small muted"}, "any board · auto:<category> appears in /v1/models while on"))),
-    routesHost));
-  view.appendChild(el("section", {class:"panel"},
-    el("div", {class:"panel-head"},
-      el("h2", null, "Boards"),
-      el("div", {class:"tools"})),
-    boardsHost));
+      el("div", {class:"tools"},
+        el("span", {class:"small muted hide-sm"}, "any board · auto:<category> appears in /v1/models while on"),
+        boardsBtn)),
+    routesHost);
+
+  function paintMeta(data){
+    var source = (data && data.source) || {};
+    warnHost.replaceChildren();
+    if (Array.isArray(data && data.warnings)) data.warnings.forEach(function (w) {
+      warnHost.appendChild(el("div", {class:"note warn"}, statusMark("warn", "warning"), el("span", null, String(w))));
+    });
+    var metaBits = [
+      el("span", null, "tier " + fmtString(source.tier)),
+      el("span", null, "index v" + fmtString(source.index_version)),
+      el("span", null, "fetched " + fmtString(source.fetched_at ? fmtDate(source.fetched_at).textContent : "—")),
+      el("span", null, fmtNum(data.matched_models) + " / " + fmtNum(data.catalog_models) + " matched"),
+      el("span", null, "budget " + fmtNum(source.budget_left))
+    ];
+    if (source.benchmarks_models) {
+      metaBits.splice(3, 0, el("span", null, "benchmarks " + fmtNum(source.benchmarks_models) + " models · " + relSeconds(source.benchmarks_age_seconds) + " old"));
+    }
+    metaHost.replaceChildren(el("div", {class:"meta-strip"}, metaBits));
+  }
+
+  async function loadBoards(){
+    var d = await api("/rankings?category=all&limit=" + encodeURIComponent(String(state.rankings.limit)) + "&include_auto=1");
+    state.rankings.data = d;
+    paintMeta(d);
+    paintBoards();
+  }
+
+  // Re-read boards after a route or rows change. No-op until boards were
+  // loaded once — the merged page does not fetch them up front.
+  async function refreshBoards(){
+    if (!state.rankings.data) return;
+    try { await loadBoards(); } catch (err) { /* the route change already succeeded */ }
+  }
+
+  async function toggleBoards(forceOpen){
+    var open = forceOpen === true ? true : !state.rankings.open;
+    state.rankings.open = open;
+    boardsPanel.hidden = !open;
+    boardsBtn.setAttribute("aria-expanded", String(open));
+    boardsBtn.textContent = open ? "Hide AA rankings" : "View AA rankings";
+    if (!open) return;
+    if (!state.rankings.data) {
+      boardsHost.replaceChildren(spinner());
+      try { await loadBoards(); }
+      catch (err) {
+        boardsHost.replaceChildren(el("div", {class:"note bad"}, statusMark("down", "error"),
+          el("span", null, "Could not load AA boards. " + apiErrorMessage(err))));
+      }
+    } else {
+      // Remounts build fresh hosts, so repaint meta/warnings from cache too.
+      paintMeta(state.rankings.data);
+      paintBoards();
+      if (forceOpen === true) {
+        // Arriving on the page (mount/alias): refresh like the old Rankings
+        // page did per visit. Failure keeps the cached paint.
+        try { await loadBoards(); } catch (err) {}
+      }
+    }
+  }
 
   function routeForBoard(key){
     for (var i = 0; i < state.rankings.routes.length; i++) {
@@ -2200,6 +2334,7 @@ function mountRankings(data, routesData){
       await api("/autoroutes/" + encodeURIComponent(r.category), {method:"DELETE"});
       state.rankings.routes = state.rankings.routes.filter(function(x){ return x.category !== r.category; });
       paintRoutes();
+      await refreshBoards();
       toast("Route " + r.label + " removed.", "success");
     } catch (err) {
       toast(apiErrorMessage(err), "error");
@@ -2364,10 +2499,10 @@ function mountRankings(data, routesData){
     var rows = shown.map(function (e) {
       return [
         el("span", {class:"catno num"}, String(e.rank)),
-        el("span", {class:"mono"}, fmtString(e.model)),
+        el("span", {class:"mono ellip", "data-tip":fmtString(e.model), tabindex:"0"}, fmtString(e.model)),
         fmtScore(e.score, board.unit),
         boardStateCell(e),
-        el("span", {class:"small muted"}, fmtString(e.aa_name))
+        el("span", {class:"small muted ellip", "data-tip":fmtString(e.aa_name), tabindex:"0"}, fmtString(e.aa_name))
       ];
     });
     var note = fmtNum(board.count) + " scored · " + fmtString(board.metric) +
@@ -2389,13 +2524,12 @@ function mountRankings(data, routesData){
       el("div", {class:"tools"}, hideDisabledBtn, boardSelect, limitSelect)));
     body.appendChild(el("p", {class:"small muted", style:"margin:0 0 8px"}, note));
     body.appendChild(dataTable(null, ["Rank", "Model", "Score", "State", "AA name"],
-      rows.length ? rows : [emptyStateRow(5, "No model clears this board's cutoff.")], {right: [2], hideSm: [4]}));
+      rows.length ? rows : [emptyStateRow(5, "No model clears this board's cutoff.")], {right: [2], className: "board-tbl"}));
     boardsHost.replaceChildren(body);
   }
 
   paintRoutes();
-  paintBoards();
-  return view;
+  return {routesPanel: routesPanel, boardsPanel: boardsPanel, toggleBoards: toggleBoards};
 }
 
 /* ———————————————————————————————————————————————— routing */
@@ -2434,29 +2568,33 @@ function statusStrip(history){
   });
   return el("span", {class:"st-strip", "data-tip":"last " + history.length + " live outcomes, oldest first", "aria-label": history.length + " recent live outcomes"}, bars);
 }
-function routingCandidateCells(c, withScore){
-  var cells = [
-    el("span", {class:"mono model-id"}, fmtString(c.model)),
-    el("div", {class:"cell-main"}, el("span", {class:"name"}, fmtString(c.provider)),
-      fmtString(c.addr) && fmtString(c.addr) !== fmtString(c.provider) ? el("span", {class:"sub mono"}, fmtString(c.addr)) : null)
+// One candidate grid everywhere (auto-route order, duplicates, health):
+// Model · Provider · Score · State · Latency · Success · Recent · Why.
+// Score is "—" where unscored; last error rides under Why as a truncated tip.
+function routingCandidateCells(c){
+  var err = fmtString(c.last_error);
+  var why = el("div", {class:"cell-main"},
+    el("span", {class:"small muted cand-why"}, fmtString(c.reason)),
+    err ? el("span", {class:"small muted cand-err ellip", "data-tip":err, tabindex:"0"}, err) : null);
+  return [
+    el("span", {class:"mono model-id ellip", "data-tip":fmtString(c.model), tabindex:"0"}, fmtString(c.model)),
+    el("div", {class:"cell-main"}, el("span", {class:"name ellip", "data-tip":fmtString(c.provider), tabindex:"0"}, fmtString(c.provider)),
+      fmtString(c.addr) && fmtString(c.addr) !== fmtString(c.provider) ? el("span", {class:"sub mono ellip", "data-tip":fmtString(c.addr), tabindex:"0"}, fmtString(c.addr)) : null),
+    el("span", {class:"num"}, c.score ? fmtNum(Number(c.score).toFixed(1)) : "—"),
+    routingStateMark(c),
+    el("span", {class:"num"}, fmtMs(c.ewma_ms)),
+    routingSuccessCell(c),
+    statusStrip(c.history),
+    why
   ];
-  if (withScore) cells.push(el("span", {class:"num"}, c.score ? fmtNum(Number(c.score).toFixed(1)) : "—"));
-  cells.push(routingStateMark(c));
-  cells.push(el("span", {class:"num"}, fmtMs(c.ewma_ms)));
-  cells.push(routingSuccessCell(c));
-  cells.push(statusStrip(c.history));
-  cells.push(el("span", {class:"small muted"}, fmtString(c.reason)));
-  return cells;
 }
-function routingCandidateTable(cands, withScore){
+function routingCandidateTable(cands){
   if (!cands.length) return el("div", {class:"empty"}, "No candidates.");
-  var headers = ["Model", "Provider"];
-  if (withScore) headers.push("Score");
-  headers.push("State", "Latency", "Success", "Recent", "Why this order");
-  var rows = cands.map(function (c) { return routingCandidateCells(c, withScore); });
-  return dataTable(null, headers, rows, {hideSm: withScore ? [2, 6] : [1, 5]});
+  var headers = ["Model", "Provider", "Score", "State", "Latency", "Success", "Recent", "Why this order"];
+  var rows = cands.map(function (c) { return routingCandidateCells(c); });
+  return dataTable(null, headers, rows, {right: [2, 4, 5], className: "cand-tbl"});
 }
-function mountRouting(data){
+function mountRouting(data, routesData){
   data = data || {};
   var pol = data.policy || {}, summary = data.summary || {};
   var view = el("div", {class:"view"});
@@ -2485,14 +2623,19 @@ function mountRouting(data){
   view.appendChild(el("section", {class:"panel"},
     el("div", {class:"panel-head"}, el("h2", null, "Failover policy")), policyBody));
 
-  var counters = el("dl", {class:"spec"},
+  var counters = el("dl", {class:"spec", style:"margin-top:14px"},
     el("div", null, el("dt", null, "Attempts"), el("dd", {class:"num"}, fmtNum(summary.attempts))),
     el("div", null, el("dt", null, "Served"), el("dd", {class:"num"}, fmtNum(summary.successes))),
     el("div", null, el("dt", null, "Failed"), el("dd", {class:"num"}, fmtNum(summary.failures))),
     el("div", null, el("dt", null, "Failovers"), el("dd", {class:"num"}, fmtNum(summary.failovers))),
     el("div", null, el("dt", null, "Cooled now"), el("dd", {class:"num"}, fmtNum(summary.cooled_now))));
-  view.appendChild(el("section", {class:"panel"},
-    el("div", {class:"panel-head"}, el("h2", null, "Failover counters")), counters));
+  policyBody.appendChild(counters);
+
+  // Auto routes config + lazy AA boards (merged Rankings page).
+  var rb = mountRoutesBoards(routesData);
+  state.rankings.forceOpenBoards = rb.toggleBoards;
+  view.appendChild(rb.routesPanel);
+  view.appendChild(rb.boardsPanel);
 
   // Auto-route candidate order
   var routes = Array.isArray(data.routes) ? data.routes : [];
@@ -2504,7 +2647,7 @@ function mountRouting(data){
         el("div", {class:"tools"},
           rt.target ? el("span", null, el("span", {class:"mono"}, fmtString(rt.target)))
                     : el("span", {class:"small muted"}, fmtString(rt.reason || "no target"))));
-      var body = el("div", null, routingCandidateTable(rt.candidates || [], true));
+      var body = el("div", null, routingCandidateTable(rt.candidates || []));
       if (rt.candidates_total > (rt.candidates || []).length) {
         body.appendChild(el("p", {class:"small muted"}, "+" + fmtNum(rt.candidates_total - (rt.candidates || []).length) + " more candidates below the fold."));
       }
@@ -2520,7 +2663,7 @@ function mountRouting(data){
       dupBody.appendChild(el("div", null,
         el("p", {class:"small"}, el("span", {class:"mono"}, fmtString(d.model)),
           el("span", {class:"muted"}, " · " + (d.providers || []).length + " providers, tried in this order")),
-        routingCandidateTable(d.providers || [], false)));
+        routingCandidateTable(d.providers || [])));
     });
     view.appendChild(el("section", {class:"panel"},
       el("div", {class:"panel-head"}, el("h2", null, "Same model, several providers")), dupBody));
@@ -2538,18 +2681,12 @@ function mountRouting(data){
   });
   function paintCandidates(){
     var q = String(state.routing.filter || "").trim().toLowerCase();
-    var rows = allCands.filter(function (c) {
+    var filtered = allCands.filter(function (c) {
       if (!q) return true;
       return (fmtString(c.model) + " " + fmtString(c.provider) + " " + fmtString(c.addr) + " " + fmtString(c.state)).toLowerCase().indexOf(q) >= 0;
-    }).map(function (c) {
-      var cells = routingCandidateCells(c, false);
-      var err = fmtString(c.last_error);
-      cells.push(err ? el("span", {class:"small muted", "data-tip": err, tabindex:"0"}, err.length > 48 ? err.slice(0, 48) + "…" : err)
-                     : el("span", {class:"muted"}, "—"));
-      return cells;
     });
-    candBody.replaceChildren(rows.length
-      ? dataTable(null, ["Model", "Provider", "State", "Latency", "Success", "Recent", "Why this order", "Last error"], rows, {hideSm: [4, 6, 7]})
+    candBody.replaceChildren(filtered.length
+      ? routingCandidateTable(filtered)
       : el("div", {class:"empty"}, q ? "No candidate matches this filter." : "No served candidates."));
   }
   view.appendChild(el("section", {class:"panel"},
@@ -2574,6 +2711,16 @@ function mountRouting(data){
   });
   view.appendChild(el("section", {class:"panel"},
     el("div", {class:"panel-head"}, el("h2", null, "Recent failovers")), evList));
+
+  if (state.rankings.open) {
+    var scrollBoards = state.rankings.scrollBoards;
+    state.rankings.scrollBoards = false;
+    rb.toggleBoards(true);
+    if (scrollBoards) setTimeout(function () {
+      var sec = document.getElementById("boards-panel");
+      if (sec) sec.scrollIntoView({block:"start"});
+    }, 0);
+  }
   return view;
 }
 async function saveRoutingPolicy(enabled, attemptsInput, timeoutInput, btn){

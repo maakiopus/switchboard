@@ -592,9 +592,11 @@ own v5 weights, rescaled to a 0-100 capability index:
 
 ### Auto routes
 
-Any higher-is-better board can route itself. The Rankings page lists enabled
+Any higher-is-better board can route itself. The Routing page lists enabled
 routes on top (switch, minimum score, resolved target), keeps paused routes in a
-strip below, and offers a picker to add any other board. Enabling a route makes
+strip below, and offers a picker to add any other board. The AA boards live on
+the same page behind the small **View AA rankings** button (opened lazily;
+old `#rankings` links land there with boards open). Enabling a route makes
 the proxy serve the virtual model id `auto:<category>`, resolved at request time
 to the best served model whose score on that board clears the bar. Inference
 then walks the whole candidate list — models above the bar first, then scored

@@ -347,6 +347,34 @@ func TestRequestCountingAndEvents(t *testing.T) {
 	}
 }
 
+// The Overview page shows auto-route coverage, so the overview payload
+// carries enabled/total counts.
+func TestOverviewAutoRouteCounts(t *testing.T) {
+	g, bot, _ := testGateway(t)
+	fp := "0123456789abcdef0123456789abcdef"
+	device := loginOnce(t, g, bot, fp)
+
+	g.store.setAutoRoute("coding", true, 10)
+	g.store.setAutoRoute("vision", false, 5)
+
+	rec := dashReq(g, http.MethodGet, "/dash/api/overview", "", device, fp)
+	if rec.Code != 200 {
+		t.Fatalf("overview: %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		AutoRoutes struct {
+			Enabled int `json:"enabled"`
+			Total   int `json:"total"`
+		} `json:"autoroutes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode overview: %v", err)
+	}
+	if out.AutoRoutes.Enabled != 1 || out.AutoRoutes.Total != 2 {
+		t.Fatalf("autoroutes = %+v, want enabled=1 total=2", out.AutoRoutes)
+	}
+}
+
 func TestGatewayInteractionApproval(t *testing.T) {
 	var posted struct {
 		path string

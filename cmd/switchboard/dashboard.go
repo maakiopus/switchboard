@@ -433,6 +433,21 @@ func (g *gateway) dashOverview(w http.ResponseWriter, r *http.Request) {
 				"failovers": failovers, "cooled_now": cooled,
 			}
 		}(),
+		"autoroutes": func() map[string]any {
+			// Counts only, straight from the store: resolving targets here
+			// would rebuild every board on each overview fetch.
+			prefs := map[string]autoRoute{}
+			if g.store != nil {
+				prefs = g.store.autoRoutes()
+			}
+			enabled := 0
+			for _, p := range prefs {
+				if p.Enabled {
+					enabled++
+				}
+			}
+			return map[string]any{"enabled": enabled, "total": len(prefs)}
+		}(),
 		"rankings": rankings,
 		"probes":   probeSummary,
 		"tokens":   map[string]any{"total": len(tokens), "active": active},
