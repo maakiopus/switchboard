@@ -189,6 +189,8 @@ func (g *gateway) handleDashAPI(w http.ResponseWriter, r *http.Request, api stri
 		g.dashAutoRoutesPut(w, r)
 	case strings.HasPrefix(api, "autoroutes/") && method == http.MethodDelete:
 		g.dashAutoRoutesDelete(w, r, api)
+	case api == "routing/events" && method == http.MethodGet:
+		g.dashRoutingEvents(w, r)
 	case api == "routing" && method == http.MethodGet:
 		g.dashRoutingGet(w, r)
 	case api == "routing" && method == http.MethodPut:

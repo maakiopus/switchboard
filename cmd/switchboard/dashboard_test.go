@@ -1124,7 +1124,7 @@ func TestModelsPayloadCarriesProbeOptOut(t *testing.T) {
 
 // The live probe feed is part of the shipped page, not an optional extra.
 func TestDashPageShipsProbeFeed(t *testing.T) {
-	for _, want := range []string{`id="probe-feed"`, `id="pf-rows"`, `/api/probes/live`, `function pfConnect`, `function paintRoutes`, `class:"route-add"`, `function forgetRoute`} {
+	for _, want := range []string{`id="probe-feed"`, `id="pf-rows"`, `/api/probes/live`, `function pfConnect`, `function paintRoutes`, `function paintComposer`, `class:"route-add-inline"`, `route-models-btn`, `function forgetRoute`} {
 		if !strings.Contains(dashPageHTML, want) {
 			t.Fatalf("dashboard page missing %q", want)
 		}

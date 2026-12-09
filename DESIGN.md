@@ -242,10 +242,12 @@ accent.
   resolved port). Card order *is* merge order; hidden providers dim.
   Save persists order, visibility, checks, and ports together.
 - **Board rows** — Rankings boards carry a State column (health dot + word +
-  EWMA latency, same vocabulary as Routing candidates) and a **Hide disabled**
-  toggle in the Boards header that filters `failed`/`cooldown` rows out of
-  the current board (label carries the count; button disables itself at zero).
-  Paused auto-routes are unaffected and always listed.
+  EWMA latency, same vocabulary as Routing candidates) and labelled
+  dropdowns in the board header (`Board` grouped by AA index / Benchmark /
+  Computed, `Rows`, `Filter` = All models / Hide disabled (n)) that filter
+  `failed`/`cooldown` rows out of the current board. Board facts (scored
+  count, metric, route cutoff) ride the one-line meta strip. Paused
+  auto-routes are unaffected and always listed.
 - **State mark** — 8px dot plus word (`ok`/`warn`/`bad`/`idle` hues). The probe
   cell keeps its fixed tooltip layer (hover + keyboard focus) because fixed
   grids clip positioned descendants.
@@ -253,15 +255,20 @@ accent.
   (last 30 per candidate, oldest first), green/red, with a tooltip naming the
   count. It shows only outcomes the router actually observed this run; no
   fabricated uptime history.
-- **Routing page** (merged with the former Rankings page) — policy controls
-  (failover switch, max attempts, first-token timeout) with an explicit save
-  and failover counters in one panel; Auto routes config with a small
-  **View AA rankings** toggle that lazily opens the AA boards panel directly
-  below it; per-auto-route candidate tables; same-id duplicate-provider
-  tables; a filterable candidate health table; and the recent failover event
-  list. All candidate tables share one fixed grid (model, provider, score,
-  state, latency, success, recent strip, "why this order"; last error rides
-  under *Why*). Cooldowns read as `cooldown 5m`, never as a bare colour.
+- **Routing page** (merged with the former Rankings page) — four sections:
+  Failover policy (controls + counters incl. success % in one panel); Auto
+  routes with an inline add composer in the panel head (`Category`/`Min`/
+  Add route) and a **View AA rankings** toggle that lazily opens the AA
+  boards panel directly below it — each route row carries a labelled
+  `Models ▾` expander showing that route's candidate models and statuses
+  inline; AA boards; and one unified Candidates panel (`View` = All /
+  Multi-provider only, `State` filter, text filter) instead of separate
+  resolution/duplicates/health tables. Recent failovers live on the Events
+  page (top panel, `Show` dropdown, fed by `/dash/api/routing/events`).
+  All candidate tables share one fixed grid (model, provider, score, state,
+  latency, success, recent strip, "why this order"; last error rides under
+  *Why*). Cooldowns read as `cooldown 5m`, never as a bare colour. Every
+  dropdown on the page carries a visible text label.
 - **Overview** — three grouped panels: Providers (fixed-grid ledger +
   up/down/hidden counts), Traffic and routing (requests, attempts/served/
   failed, success %, failovers, cooled, auto-route count), and Scores, checks

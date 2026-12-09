@@ -490,4 +490,23 @@ func TestRoutingAPI(t *testing.T) {
 	if p := g.effectiveRoutingPolicy(); p.MaxAttempts != 3 {
 		t.Fatalf("effective policy not saved: %+v", p)
 	}
+
+	// The Events page panel reads failover events from the lightweight
+	// endpoint: auth required, events array (possibly empty) always present.
+	if rec := dashReq(g, http.MethodGet, "/dash/api/routing/events", "", nil, fp); rec.Code != 401 {
+		t.Fatalf("events unauth: %d", rec.Code)
+	}
+	rec = dashReq(g, http.MethodGet, "/dash/api/routing/events", "", cookies, fp)
+	if rec.Code != 200 {
+		t.Fatalf("events get: %d %s", rec.Code, rec.Body.String())
+	}
+	var ev struct {
+		Events []routeEvent `json:"events"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ev); err != nil {
+		t.Fatalf("decode events: %v (%s)", err, rec.Body.String())
+	}
+	if ev.Events == nil {
+		t.Fatalf("events must be [], not null: %s", rec.Body.String())
+	}
 }

@@ -280,12 +280,20 @@ table.tbl.model-tbl th:nth-child(7),table.tbl.model-tbl td:nth-child(7){width:14
 .model-head .model-id{flex:1; min-width:0; font-size:12px}
 .model-head .mark{flex:none}
 .model-actions{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:7px}
-table.tbl.route-tbl{table-layout:fixed; min-width:560px}
-table.tbl.route-tbl th:nth-child(1){width:48px}
-table.tbl.route-tbl th:nth-child(2){width:20%}
-table.tbl.route-tbl th:nth-child(3){width:150px}
-table.tbl.route-tbl th:nth-child(4){width:120px}
-table.tbl.route-tbl th:nth-child(5){width:auto}
+table.tbl.route-tbl{table-layout:fixed; min-width:640px}
+table.tbl.route-tbl th:nth-child(1){width:96px}
+table.tbl.route-tbl th:nth-child(2){width:48px}
+table.tbl.route-tbl th:nth-child(3){width:20%}
+table.tbl.route-tbl th:nth-child(4){width:150px}
+table.tbl.route-tbl th:nth-child(5){width:120px}
+table.tbl.route-tbl th:nth-child(6){width:auto}
+.route-detail td{overflow:visible; background:var(--bg); padding:10px 12px}
+.route-models-btn{white-space:nowrap}
+.route-models-btn .chev{display:inline-block; transition:transform .15s ease}
+.route-models-btn[aria-expanded="true"] .chev{transform:rotate(180deg)}
+.route-add-inline{display:inline-flex; gap:6px; align-items:center; flex-wrap:wrap}
+.route-add-inline select{min-width:180px; max-width:230px}
+.route-add-inline .route-score{width:76px}
 /* shared fixed grids: routing candidates, AA boards, overview providers.
    min-width keeps the page free of sideways scroll on phones — the table
    scrolls inside its own bordered container instead. */
@@ -380,11 +388,7 @@ table.tbl.route-tbl th,table.tbl.route-tbl td{overflow:hidden}
 .paused-list{border-top:1px solid var(--border)}
 .paused-row{display:flex; align-items:center; gap:10px; padding:6px 2px; border-bottom:1px solid var(--border)}
 .paused-row .name{font-size:12px; color:var(--text-2)}
-.route-add-line{margin-top:14px; padding-top:12px; border-top:1px solid var(--border)}
-.route-add{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
-.route-add select{min-width:260px; max-width:100%}
-.route-add .route-score{width:110px}
-@media (max-width:520px){.route-add select{min-width:0; width:100%}.route-add .route-score{width:96px}}
+@media (max-width:520px){.route-add-inline select{min-width:0; width:140px}.route-add-inline .route-score{width:70px}}
 
 /* status strips (Status Bars port): last live outcomes per candidate */
 .st-strip{display:inline-flex; gap:2px; align-items:stretch; height:14px; max-width:150px; vertical-align:middle}
@@ -1287,7 +1291,8 @@ async function renderRoute(){
     } else if (route === "devices") {
       node = mountDevices(await api("/devices"));
     } else if (route === "events") {
-      node = mountEvents(await api("/events?limit=50"));
+      var ee = await Promise.all([api("/events?limit=50"), api("/routing/events")]);
+      node = mountEvents(ee[0], ee[1]);
     } else if (route === "settings") {
       node = mountSettings(await api("/settings"));
     } else {
@@ -2172,7 +2177,8 @@ function boardCategory(key){
 }
 // Builds the Auto routes config panel and the (lazy) AA boards panel for the
 // merged Routing page. Boards fetch only when first opened.
-function mountRoutesBoards(routesData){
+function mountRoutesBoards(routesData, routeOrders){
+  routeOrders = routeOrders || {};
   var routes = Array.isArray(routesData && routesData.routes) ? routesData.routes : [];
   var available = Array.isArray(routesData && routesData.available) ? routesData.available : [];
   state.rankings.routes = routes;
@@ -2186,15 +2192,19 @@ function mountRoutesBoards(routesData){
     warnHost, metaHost, boardsHost);
   var boardsBtn = el("button", {type:"button", class:"btn ghost sm", "data-boards-toggle":"", "aria-expanded": String(!!state.rankings.open),
     onclick:function(){ toggleBoards(); }}, state.rankings.open ? "Hide AA rankings" : "View AA rankings");
+  // Inline add composer lives in the panel head; paintRoutes() re-renders it
+  // as routes are added/forgotten. composerHost is its mount point.
+  var composerHost = el("span", {class:"route-add-inline"});
+  var expandedModels = {};
+  var addPickCat = "";
+  var addMinVal = "0";
   var routesPanel = el("section", {class:"panel"},
-    el("div", {class:"panel-head"},
+    el("div", {class:"panel-head tools-wrap"},
       el("h2", null, "Auto routes"),
-      el("div", {class:"tools"},
-        el("span", {class:"small muted hide-sm"}, "any board · auto:<category> appears in /v1/models while on"),
-        boardsBtn)),
+      el("div", {class:"tools"}, composerHost, boardsBtn)),
     routesHost);
 
-  function paintMeta(data){
+  function paintMeta(data, extraBits){
     var source = (data && data.source) || {};
     warnHost.replaceChildren();
     if (Array.isArray(data && data.warnings)) data.warnings.forEach(function (w) {
@@ -2210,6 +2220,7 @@ function mountRoutesBoards(routesData){
     if (source.benchmarks_models) {
       metaBits.splice(3, 0, el("span", null, "benchmarks " + fmtNum(source.benchmarks_models) + " models · " + relSeconds(source.benchmarks_age_seconds) + " old"));
     }
+    if (extraBits) metaBits = metaBits.concat(extraBits);
     metaHost.replaceChildren(el("div", {class:"meta-strip"}, metaBits));
   }
 
@@ -2293,23 +2304,80 @@ function mountRoutesBoards(routesData){
     return input;
   }
 
+  // Per-route expander: shows the route's candidate models and their
+  // statuses inline (data from this mount's /routing payload). Toggles only
+  // its own detail row — a full paintRoutes() would recreate the composer,
+  // row score inputs and the focused button underneath the operator.
+  function modelsBtnFor(r){
+    var open = !!expandedModels[r.category];
+    var btn = el("button", {type:"button", class:"btn ghost sm route-models-btn",
+      "aria-expanded": String(open),
+      "aria-label": (open ? "Hide" : "Show") + " models and statuses for " + r.label,
+      title: "Models and statuses for this route",
+      onclick:function(){
+        var nowOpen = !expandedModels[r.category];
+        expandedModels[r.category] = nowOpen;
+        btn.setAttribute("aria-expanded", String(nowOpen));
+        btn.setAttribute("aria-label", (nowOpen ? "Hide" : "Show") + " models and statuses for " + r.label);
+        var row = btn.closest("[data-cat]");
+        if (!row) return;
+        if (row.tagName === "TR") {
+          var nxt = row.nextElementSibling;
+          if (nowOpen) {
+            if (!nxt || !nxt.classList.contains("route-detail")) {
+              row.parentNode.insertBefore(
+                el("tr", {class:"route-detail"}, el("td", {colspan:"6"}, detailBodyFor(r))),
+                row.nextSibling);
+            }
+          } else if (nxt && nxt.classList.contains("route-detail")) {
+            nxt.remove();
+          }
+        } else {
+          var det = row.querySelector(":scope > .stack");
+          if (nowOpen) { if (!det) row.appendChild(detailBodyFor(r)); }
+          else if (det) { det.remove(); }
+        }
+      }},
+      "Models", el("span", {class:"chev", "aria-hidden":"true"}, " ▾"));
+    return btn;
+  }
+
+  function detailBodyFor(r){
+    var ro = routeOrders[r.category];
+    var body = el("div", {class:"stack"});
+    if (!ro || !(ro.candidates || []).length) {
+      body.appendChild(el("div", {class:"empty"}, "No candidates recorded for this route yet."));
+      return body;
+    }
+    body.appendChild(routingCandidateTable(ro.candidates));
+    if (ro.candidates_total > ro.candidates.length) {
+      body.appendChild(el("p", {class:"small muted"}, "+" + fmtNum(ro.candidates_total - ro.candidates.length) + " more candidates below the fold."));
+    }
+    return body;
+  }
+
   function enabledRow(r, i){
     var toggle = el("input", {type:"checkbox", checked: true, "aria-label":"Auto route " + r.label});
     var score = scoreInputFor(r, true);
     var target = el("span", {class:"route-target"}, targetNodes(r));
     toggle.addEventListener("change", function(){ saveRoute(r, toggle.checked, Number(score.value) || 0); });
     if (window.matchMedia("(max-width:700px)").matches) {
-      return el("div", {class:"entry", dataset:{cat:r.category}},
+      var parts = [
         el("div", {class:"model-head"},
           el("span", {class:"catno"}, "A" + ("0" + (i + 1)).slice(-2)),
           el("span", {class:"name"}, fmtString(r.label)),
           el("span", {class:"grow"}),
           el("span", null, "on")),
         el("div", {class:"entry-sub"}, target),
-        el("div", {class:"model-actions"}, el("div", {class:"row-actions"}, score),
-          el("label", {class:"switch"}, toggle, el("span", {class:"track"}))));
+        el("div", {class:"model-actions"},
+          el("div", {class:"row-actions"}, modelsBtnFor(r), score),
+          el("label", {class:"switch"}, toggle, el("span", {class:"track"})))
+      ];
+      if (expandedModels[r.category]) parts.push(detailBodyFor(r));
+      return el("div", {class:"entry", dataset:{cat:r.category}}, parts);
     }
     return el("tr", {dataset:{cat:r.category}},
+      el("td", null, modelsBtnFor(r)),
       el("td", null, el("span", {class:"catno"}, "A" + ("0" + (i + 1)).slice(-2))),
       el("td", null, el("span", {class:"name"}, fmtString(r.label)),
         el("span", {class:"small muted"}, " · " + (r.unit ? fmtString(r.unit) : "score"))),
@@ -2332,6 +2400,7 @@ function mountRoutesBoards(routesData){
   async function forgetRoute(r){
     try {
       await api("/autoroutes/" + encodeURIComponent(r.category), {method:"DELETE"});
+      delete expandedModels[r.category];
       state.rankings.routes = state.rankings.routes.filter(function(x){ return x.category !== r.category; });
       paintRoutes();
       await refreshBoards();
@@ -2347,15 +2416,22 @@ function mountRoutesBoards(routesData){
     var out = el("div");
 
     if (!enabled.length) {
-      out.appendChild(el("div", {class:"empty"}, "No auto routes yet — add a category below."));
+      out.appendChild(el("div", {class:"empty"}, "No auto routes yet — add a category above."));
     } else if (window.matchMedia("(max-width:700px)").matches) {
       var ledger = el("div", {class:"ledger"});
       enabled.forEach(function(r, i){ ledger.appendChild(enabledRow(r, i)); });
       out.appendChild(ledger);
     } else {
       var head = el("thead", null, el("tr", null,
-        ["No.", "Category", "Route", "Min score", "Target"].map(function(h){ return el("th", null, h); })));
-      var tbody = el("tbody", null, enabled.map(enabledRow));
+        ["Models", "No.", "Category", "Route", "Min score", "Target"].map(function(h){ return el("th", null, h); })));
+      var rows = [];
+      enabled.forEach(function(r, i){
+        rows.push(enabledRow(r, i));
+        if (expandedModels[r.category]) {
+          rows.push(el("tr", {class:"route-detail"}, el("td", {colspan:"6"}, detailBodyFor(r))));
+        }
+      });
+      var tbody = el("tbody", null, rows);
       out.appendChild(el("div", {class:"tbl-wrap"}, el("table", {class:"tbl route-tbl"}, head, tbody)));
     }
 
@@ -2366,50 +2442,59 @@ function mountRoutesBoards(routesData){
       out.appendChild(list);
     }
 
-    // Add-route composer: every routable board that has no route yet.
+    paintComposer();
+    routesHost.replaceChildren(out);
+  }
+
+  // Inline add-route composer in the panel head: every routable board that
+  // has no route yet. Re-rendered by paintRoutes() as routes change.
+  function paintComposer(){
     var configured = {};
     state.rankings.routes.forEach(function(r){ configured[r.category] = true; });
     var options = state.rankings.available.filter(function(a){ return !configured[a.category]; });
-    var composer = el("div", {class:"route-add"});
+    composerHost.replaceChildren();
     if (!options.length) {
-      composer.appendChild(el("span", {class:"small muted"}, "Every available board already has a route."));
-    } else {
-      var pick = el("select", {class:"inp", "aria-label":"Category to route"});
-      var groups = {computed:"Computed capability", index:"AA index", benchmark:"Benchmark", operational:"Operational"};
-      var byGroup = {};
-      options.forEach(function(a){
-        var g = a.group && groups[a.group] ? a.group : "benchmark";
-        if (!byGroup[g]) byGroup[g] = [];
-        byGroup[g].push(a);
-      });
-      ["computed","index","benchmark","operational"].forEach(function(g){
-        if (!byGroup[g]) return;
-        var og = el("optgroup", {label: groups[g]});
-        byGroup[g].forEach(function(a){
-          og.appendChild(el("option", {value: a.category},
-            fmtString(a.label) + (a.unit && a.unit !== "score" ? " · " + a.unit : "")));
-        });
-        pick.appendChild(og);
-      });
-      var min = el("input", {class:"inp route-score", type:"number", min:"0", max:"100", step:"1", placeholder:"min score", value:"0", "aria-label":"Minimum score for the new route"});
-      pick.addEventListener("change", function(){
-        var chosen = null;
-        options.forEach(function(a){ if (a.category === pick.value) chosen = a; });
-        min.max = chosen && (chosen.unit === "index" || chosen.unit === "score" || chosen.unit === "%" || !chosen.unit) ? "100" : "1000000";
-      });
-      var add = el("button", {type:"button", class:"btn primary sm", onclick:function(){
-        var chosen = null;
-        options.forEach(function(a){ if (a.category === pick.value) chosen = a; });
-        if (!chosen) return;
-        var route = {category: chosen.category, label: chosen.label, unit: chosen.unit, enabled: true, min_score: Math.max(0, Number(min.value) || 0)};
-        saveRoute(route, true, route.min_score, {creating:true});
-      }}, "Add route");
-      composer.appendChild(pick);
-      composer.appendChild(min);
-      composer.appendChild(add);
+      composerHost.appendChild(el("span", {class:"small muted"}, "Every board already has a route."));
+      return;
     }
-    out.appendChild(el("div", {class:"route-add-line"}, composer));
-    routesHost.replaceChildren(out);
+    var pick = el("select", {class:"inp", "aria-label":"Category to route"});
+    var groups = {computed:"Computed capability", index:"AA index", benchmark:"Benchmark", operational:"Operational"};
+    var byGroup = {};
+    options.forEach(function(a){
+      var g = a.group && groups[a.group] ? a.group : "benchmark";
+      if (!byGroup[g]) byGroup[g] = [];
+      byGroup[g].push(a);
+    });
+    ["computed","index","benchmark","operational"].forEach(function(g){
+      if (!byGroup[g]) return;
+      var og = el("optgroup", {label: groups[g]});
+      byGroup[g].forEach(function(a){
+        og.appendChild(el("option", {value: a.category},
+          fmtString(a.label) + (a.unit && a.unit !== "score" ? " · " + a.unit : "")));
+      });
+      pick.appendChild(og);
+    });
+    if (options.some(function(a){ return a.category === addPickCat; })) pick.value = addPickCat;
+    var min = el("input", {class:"inp route-score", type:"number", min:"0", max:"100", step:"1", placeholder:"min", value:addMinVal, "aria-label":"Minimum score for the new route",
+      oninput:function(){ addMinVal = min.value; }});
+    function syncMax(){
+      var chosen = null;
+      options.forEach(function(a){ if (a.category === pick.value) chosen = a; });
+      min.max = chosen && (chosen.unit === "index" || chosen.unit === "score" || chosen.unit === "%" || !chosen.unit) ? "100" : "1000000";
+    }
+    pick.addEventListener("change", function(){ addPickCat = pick.value; syncMax(); });
+    syncMax();
+    var add = el("button", {type:"button", class:"btn primary sm", onclick:function(){
+      var chosen = null;
+      options.forEach(function(a){ if (a.category === pick.value) chosen = a; });
+      if (!chosen) return;
+      var route = {category: chosen.category, label: chosen.label, unit: chosen.unit, enabled: true, min_score: Math.max(0, Number(min.value) || 0)};
+      saveRoute(route, true, route.min_score, {creating:true});
+      addMinVal = "0";
+    }}, "Add route");
+    composerHost.appendChild(el("label", {class:"toolbar-field"}, "Category", pick));
+    composerHost.appendChild(min);
+    composerHost.appendChild(add);
   }
 
   async function saveRoute(route, enabled, minScore, opts){
@@ -2426,6 +2511,7 @@ function mountRoutesBoards(routesData){
         route.label = updated.label || route.label;
         route.unit = updated.unit || route.unit;
       }
+      if (!enabled) delete expandedModels[route.category];
       if (!opts.quiet) {
         toast(enabled ? "Auto route on for " + route.label + "." : "Auto route paused for " + route.label + ".", "success");
         if (enabled) {
@@ -2475,7 +2561,22 @@ function mountRoutesBoards(routesData){
       state.rankings.boardKey = ev.target.value;
       paintBoards();
     }});
-    boards.forEach(function (b) { boardSelect.appendChild(el("option", {value: fmtString(b.key)}, fmtString(b.label) + (b.auto ? " · computed" : ""))); });
+    // Grouped by source: AA indices, benchmarks, then computed boards.
+    var availGroup = {};
+    (state.rankings.available || []).forEach(function (a) { availGroup[a.category] = a.group; });
+    var boardGroups = {index: [], benchmark: [], computed: []};
+    boards.forEach(function (b) {
+      var g = b.auto ? "computed" : (availGroup[b.key] === "index" ? "index" : "benchmark");
+      boardGroups[g].push(b);
+    });
+    [["index", "AA index"], ["benchmark", "Benchmark"], ["computed", "Computed (auto)"]].forEach(function (gp) {
+      if (!boardGroups[gp[0]].length) return;
+      var og = el("optgroup", {label: gp[1]});
+      boardGroups[gp[0]].forEach(function (b) {
+        og.appendChild(el("option", {value: fmtString(b.key)}, fmtString(b.label)));
+      });
+      boardSelect.appendChild(og);
+    });
     boardSelect.value = board.key;
     var limitSelect = el("select", {class:"inp", "aria-label":"Rows", onchange:function(ev){
       state.rankings.limit = Number(ev.target.value) || 25;
@@ -2505,24 +2606,30 @@ function mountRoutesBoards(routesData){
         el("span", {class:"small muted ellip", "data-tip":fmtString(e.aa_name), tabindex:"0"}, fmtString(e.aa_name))
       ];
     });
-    var note = fmtNum(board.count) + " scored · " + fmtString(board.metric) +
-      (board.auto ? " (computed by this proxy, not an official AA index)" : "");
-    if (minScore > 0) note += " · route cutoff ≥ " + fmtNum(minScore);
-    if (state.rankings.hideDisabled) note += " · disabled models hidden";
-    var hideDisabledBtn = el("button", {type:"button", class:"btn ghost sm", id:"hide-disabled-btn",
-      disabled: !disabledCount,
-      onclick:function(){
-        state.rankings.hideDisabled = !state.rankings.hideDisabled;
-        paintBoards();
-      }}, state.rankings.hideDisabled
-        ? "Show disabled (" + disabledCount + ")"
-        : "Hide disabled (" + disabledCount + ")");
+    // Board facts ride the meta strip (one line) instead of a note paragraph.
+    var boardBits = [
+      el("span", null, fmtNum(board.count) + " scored"),
+      el("span", null, fmtString(board.metric) + (board.auto ? " (computed by this proxy, not an official AA index)" : ""))
+    ];
+    if (minScore > 0) boardBits.push(el("span", null, "route cutoff ≥ " + fmtNum(minScore)));
+    if (state.rankings.hideDisabled) boardBits.push(el("span", null, "disabled models hidden"));
+    paintMeta(state.rankings.data, boardBits);
+
+    var filterSelect = el("select", {class:"inp", "aria-label":"Filter disabled models", onchange:function(ev){
+      state.rankings.hideDisabled = ev.target.value === "hide";
+      paintBoards();
+    }});
+    filterSelect.appendChild(el("option", {value: "all"}, "All models"));
+    filterSelect.appendChild(el("option", {value: "hide"}, "Hide disabled (" + disabledCount + ")"));
+    filterSelect.value = state.rankings.hideDisabled ? "hide" : "all";
 
     var body = el("div");
-    body.appendChild(el("div", {class:"panel-head"},
+    body.appendChild(el("div", {class:"panel-head tools-wrap"},
       el("h2", null, fmtString(board.label)),
-      el("div", {class:"tools"}, hideDisabledBtn, boardSelect, limitSelect)));
-    body.appendChild(el("p", {class:"small muted", style:"margin:0 0 8px"}, note));
+      el("div", {class:"tools"},
+        el("label", {class:"toolbar-field"}, "Board", boardSelect),
+        el("label", {class:"toolbar-field"}, "Rows", limitSelect),
+        el("label", {class:"toolbar-field"}, "Filter", filterSelect))));
     body.appendChild(dataTable(null, ["Rank", "Model", "Score", "State", "AA name"],
       rows.length ? rows : [emptyStateRow(5, "No model clears this board's cutoff.")], {right: [2], className: "board-tbl"}));
     boardsHost.replaceChildren(body);
@@ -2568,7 +2675,7 @@ function statusStrip(history){
   });
   return el("span", {class:"st-strip", "data-tip":"last " + history.length + " live outcomes, oldest first", "aria-label": history.length + " recent live outcomes"}, bars);
 }
-// One candidate grid everywhere (auto-route order, duplicates, health):
+// One candidate grid everywhere (route expanders, candidates panel):
 // Model · Provider · Score · State · Latency · Success · Recent · Why.
 // Score is "—" where unscored; last error rides under Why as a truncated tip.
 function routingCandidateCells(c){
@@ -2623,94 +2730,91 @@ function mountRouting(data, routesData){
   view.appendChild(el("section", {class:"panel"},
     el("div", {class:"panel-head"}, el("h2", null, "Failover policy")), policyBody));
 
+  var rtDone = (Number(summary.successes) || 0) + (Number(summary.failures) || 0);
   var counters = el("dl", {class:"spec", style:"margin-top:14px"},
     el("div", null, el("dt", null, "Attempts"), el("dd", {class:"num"}, fmtNum(summary.attempts))),
     el("div", null, el("dt", null, "Served"), el("dd", {class:"num"}, fmtNum(summary.successes))),
     el("div", null, el("dt", null, "Failed"), el("dd", {class:"num"}, fmtNum(summary.failures))),
+    el("div", null, el("dt", null, "Success"), el("dd", {class:"num"}, rtDone ? Math.round(Number(summary.successes) * 100 / rtDone) + "%" : "—")),
     el("div", null, el("dt", null, "Failovers"), el("dd", {class:"num"}, fmtNum(summary.failovers))),
     el("div", null, el("dt", null, "Cooled now"), el("dd", {class:"num"}, fmtNum(summary.cooled_now))));
   policyBody.appendChild(counters);
 
-  // Auto routes config + lazy AA boards (merged Rankings page).
-  var rb = mountRoutesBoards(routesData);
+  // Auto routes config + lazy AA boards (merged Rankings page). Per-route
+  // candidate order rides the config table's Models expanders.
+  var routeOrders = {};
+  (Array.isArray(data.routes) ? data.routes : []).forEach(function (rt) { routeOrders[rt.category] = rt; });
+  var rb = mountRoutesBoards(routesData, routeOrders);
   state.rankings.forceOpenBoards = rb.toggleBoards;
   view.appendChild(rb.routesPanel);
   view.appendChild(rb.boardsPanel);
 
-  // Auto-route candidate order
-  var routes = Array.isArray(data.routes) ? data.routes : [];
-  if (routes.length) {
-    routes.forEach(function (rt) {
-      var head = el("div", {class:"panel-head"},
-        el("h2", null, fmtString(rt.label) + "  ",
-          el("span", {class:"mono small muted"}, fmtString(rt.model_id))),
-        el("div", {class:"tools"},
-          rt.target ? el("span", null, el("span", {class:"mono"}, fmtString(rt.target)))
-                    : el("span", {class:"small muted"}, fmtString(rt.reason || "no target"))));
-      var body = el("div", null, routingCandidateTable(rt.candidates || []));
-      if (rt.candidates_total > (rt.candidates || []).length) {
-        body.appendChild(el("p", {class:"small muted"}, "+" + fmtNum(rt.candidates_total - (rt.candidates || []).length) + " more candidates below the fold."));
-      }
-      view.appendChild(el("section", {class:"panel"}, head, body));
-    });
-  }
-
-  // Duplicate providers for one model id
-  var dups = Array.isArray(data.duplicates) ? data.duplicates : [];
-  if (dups.length) {
-    var dupBody = el("div", {class:"stack"});
-    dups.forEach(function (d) {
-      dupBody.appendChild(el("div", null,
-        el("p", {class:"small"}, el("span", {class:"mono"}, fmtString(d.model)),
-          el("span", {class:"muted"}, " · " + (d.providers || []).length + " providers, tried in this order")),
-        routingCandidateTable(d.providers || [])));
-    });
-    view.appendChild(el("section", {class:"panel"},
-      el("div", {class:"panel-head"}, el("h2", null, "Same model, several providers")), dupBody));
-  }
-
-  // Every candidate's learned health
+  // Candidates: one table for every learned-health view. View switches
+  // between all candidates and multi-provider models; State and the text
+  // filter narrow either. Per-route order lives in the S2 row expanders.
   var allCands = Array.isArray(data.candidates) ? data.candidates : [];
+  var modelCounts = {};
+  allCands.forEach(function (c) { modelCounts[c.model] = (modelCounts[c.model] || 0) + 1; });
+  var viewSelect = el("select", {class:"inp", "aria-label":"Candidate view", onchange:function(ev){
+    state.routing.view = ev.target.value;
+    paintCandidates();
+  }});
+  viewSelect.appendChild(el("option", {value: "all"}, "All candidates"));
+  viewSelect.appendChild(el("option", {value: "multi"}, "Multi-provider only"));
+  viewSelect.value = state.routing.view || "all";
+  var stateSelect = el("select", {class:"inp", "aria-label":"Candidate state", onchange:function(ev){
+    state.routing.stateFilter = ev.target.value;
+    paintCandidates();
+  }});
+  [["", "All states"], ["healthy", "Healthy"], ["failed", "Failed"], ["cooldown", "Cooldown"], ["unknown", "Unknown"]]
+    .forEach(function (o) { stateSelect.appendChild(el("option", {value: o[0]}, o[1])); });
+  stateSelect.value = state.routing.stateFilter || "";
   var filterInput = el("input", {class:"inp rt-filter", type:"search", placeholder:"filter model, provider or state",
     "aria-label":"Filter candidates", autocomplete:"off", spellcheck:"false"});
   filterInput.value = state.routing.filter || "";
   var candBody = el("div");
+  var candBadge = el("span", {class:"badge-num"});
   filterInput.addEventListener("input", function () {
     state.routing.filter = filterInput.value;
     paintCandidates();
   });
+  function stateMatches(c, st){
+    if (!st) return true;
+    if (st === "unknown") return c.state !== "healthy" && c.state !== "failed" && c.state !== "cooldown";
+    return c.state === st;
+  }
   function paintCandidates(){
     var q = String(state.routing.filter || "").trim().toLowerCase();
-    var filtered = allCands.filter(function (c) {
+    var multi = state.routing.view === "multi";
+    var st = state.routing.stateFilter || "";
+    var rows = allCands.map(function (c, i) { return {c: c, i: i}; }).filter(function (r) {
+      var c = r.c;
+      if (multi && !(modelCounts[c.model] > 1)) return false;
+      if (!stateMatches(c, st)) return false;
       if (!q) return true;
       return (fmtString(c.model) + " " + fmtString(c.provider) + " " + fmtString(c.addr) + " " + fmtString(c.state)).toLowerCase().indexOf(q) >= 0;
     });
-    candBody.replaceChildren(filtered.length
-      ? routingCandidateTable(filtered)
-      : el("div", {class:"empty"}, q ? "No candidate matches this filter." : "No served candidates."));
+    if (multi) rows.sort(function (a, b) {
+      var m = String(a.c.model).localeCompare(String(b.c.model));
+      return m !== 0 ? m : a.i - b.i;
+    });
+    var models = {};
+    rows.forEach(function (r) { models[r.c.model] = true; });
+    candBadge.textContent = rows.length + " candidates" + (multi ? " · " + Object.keys(models).length + " models" : "");
+    candBody.replaceChildren(rows.length
+      ? routingCandidateTable(rows.map(function (r) { return r.c; }))
+      : el("div", {class:"empty"}, "No candidate matches this filter."));
   }
   view.appendChild(el("section", {class:"panel"},
     el("div", {class:"panel-head tools-wrap"},
-      el("h2", null, "Candidate health"),
-      el("div", {class:"tools"}, el("span", {class:"badge-num"}, allCands.length + " candidates"), filterInput)),
+      el("h2", null, "Candidates"),
+      el("div", {class:"tools"},
+        candBadge,
+        el("label", {class:"toolbar-field"}, "View", viewSelect),
+        el("label", {class:"toolbar-field"}, "State", stateSelect),
+        filterInput)),
     candBody));
   paintCandidates();
-
-  // Recent failovers
-  var events = Array.isArray(data.events) ? data.events : [];
-  var evList = el("div", {class:"events"});
-  if (!events.length) evList.appendChild(el("div", {class:"empty"}, "No failed attempts this run. Live outcomes land here as they happen."));
-  events.forEach(function (e) {
-    var kind = e.action === "exhausted" ? "bad" : "warn";
-    var msg = fmtString(e.model) + " via " + fmtString(e.provider)
-      + (e.status ? " · HTTP " + e.status : "") + (e.error ? " · " + e.error : "");
-    evList.appendChild(el("div", {class:"event"},
-      el("time", null, relTime(e.at).textContent),
-      el("span", {class:"kind " + kind}, fmtString(e.action)),
-      el("span", {class:"msg"}, msg)));
-  });
-  view.appendChild(el("section", {class:"panel"},
-    el("div", {class:"panel-head"}, el("h2", null, "Recent failovers")), evList));
 
   if (state.rankings.open) {
     var scrollBoards = state.rankings.scrollBoards;
@@ -2782,8 +2886,42 @@ function eventTone(kind){
   if (/(ok|login|approve|success|create|refresh)/.test(k)) return "ok";
   return "";
 }
-function mountEvents(data){
+function mountEvents(data, failData){
   var events = Array.isArray(data.events) ? data.events : [];
+  var fails = Array.isArray(failData && failData.events) ? failData.events : [];
+  var view = el("div", {class:"view"});
+
+  // Recent failovers (moved from the Routing page): live router outcomes,
+  // newest first, capped by the Show dropdown.
+  var failList = el("div", {class:"events"});
+  var showLimit = 10;
+  var showSelect = el("select", {class:"inp", "aria-label":"Failover events shown", onchange:function(ev){
+    showLimit = Number(ev.target.value) || 10;
+    paintFails();
+  }});
+  [10, 25, 50].forEach(function (n) { showSelect.appendChild(el("option", {value: String(n)}, n + " events")); });
+  showSelect.value = String(showLimit);
+  function paintFails(){
+    failList.replaceChildren();
+    var shown = fails.slice(0, showLimit);
+    if (!shown.length) failList.appendChild(el("div", {class:"empty"}, "No failed attempts this run. Live outcomes land here as they happen."));
+    shown.forEach(function (e) {
+      var kind = e.action === "exhausted" ? "bad" : "warn";
+      var msg = fmtString(e.model) + " via " + fmtString(e.provider)
+        + (e.status ? " · HTTP " + e.status : "") + (e.error ? " · " + e.error : "");
+      failList.appendChild(el("div", {class:"event"},
+        el("time", null, relTime(e.at).textContent),
+        el("span", {class:"kind " + kind}, fmtString(e.action)),
+        el("span", {class:"msg"}, msg)));
+    });
+  }
+  paintFails();
+  view.appendChild(el("section", {class:"panel"},
+    el("div", {class:"panel-head"},
+      el("h2", null, "Recent failovers"),
+      el("div", {class:"tools"}, el("label", {class:"toolbar-field"}, "Show", showSelect))),
+    failList));
+
   var list = el("div", {class:"events"});
   if (!events.length) list.appendChild(el("div", {class:"empty"}, "No events recorded."));
   events.forEach(function (e) {
@@ -2792,9 +2930,9 @@ function mountEvents(data){
       el("span", {class:"kind " + eventTone(e.kind)}, fmtString(e.kind)),
       el("span", {class:"msg"}, fmtString(e.message))));
   });
-  return el("div", {class:"view"},
-    el("section", {class:"panel"},
-      el("div", {class:"panel-head"}, el("h2", null, "Audit trail")), list));
+  view.appendChild(el("section", {class:"panel"},
+    el("div", {class:"panel-head"}, el("h2", null, "Audit trail")), list));
+  return view;
 }
 
 function mountSettings(data){

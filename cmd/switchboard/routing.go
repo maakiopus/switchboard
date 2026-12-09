@@ -1157,6 +1157,18 @@ func (g *gateway) candidateRows(cands []routeCandidate) []map[string]any {
 	return out
 }
 
+// dashRoutingEvents serves only the recent failover events, for the Events
+// page panel (the full routing payload carries every candidate).
+func (g *gateway) dashRoutingEvents(w http.ResponseWriter, r *http.Request) {
+	events := []routeEvent{}
+	if g.router != nil {
+		if ev := g.router.recentEvents(); ev != nil {
+			events = ev
+		}
+	}
+	writeJSON(w, 200, map[string]any{"events": events})
+}
+
 func (g *gateway) dashRoutingGet(w http.ResponseWriter, r *http.Request) {
 	snap := g.snap.Load()
 	var all []routeCandidate
