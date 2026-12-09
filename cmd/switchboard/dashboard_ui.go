@@ -12,6 +12,8 @@ const dashPageHTML = `<!doctype html>
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#161616">
 <title>Switchboard — dashboard</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
 :root{
   /* ObsidianUI dashboard-shell dark palette, ported to vanilla CSS variables. */
@@ -58,7 +60,7 @@ input,select,textarea{font:inherit; color:inherit}
 .login-card{width:100%; max-width:420px; background:var(--surface); border:1px solid var(--border-strong); border-radius:12px; box-shadow:var(--shadow-pop)}
 .login-head{display:flex; align-items:center; justify-content:space-between; padding:14px 18px; border-bottom:1px solid var(--border)}
 .brand{display:flex; align-items:center; gap:9px; font-weight:650; letter-spacing:-.01em}
-.brand svg{display:block}
+.brand img{display:block; width:19px; height:19px; border-radius:4px}
 .login-head .tag{font-family:var(--mono); font-size:10.5px; color:var(--subtle); letter-spacing:.08em}
 .login-body{padding:26px 24px 22px}
 .login-body h1{font-size:19px; font-weight:650; letter-spacing:-.015em; margin-bottom:18px}
@@ -105,7 +107,6 @@ textarea.inp{height:auto; padding:8px 10px; font-family:var(--mono); font-size:1
 .spine .nav{flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain}
 .spine-top{padding:16px 16px 14px; border-bottom:1px solid var(--border)}
 .spine .brand{font-size:14px}
-.spine .brand svg{color:var(--fg)}
 .spine-meta{margin-top:6px; font-family:var(--mono); font-size:10px; letter-spacing:.06em; color:var(--subtle); text-transform:uppercase}
 .sb-resize{position:absolute; top:0; right:-4px; width:8px; height:100%; cursor:col-resize; z-index:5; touch-action:none}
 .sb-resize:after{content:""; position:absolute; top:0; bottom:0; right:3px; width:1px; background:transparent; transition:background .15s ease}
@@ -438,7 +439,7 @@ dl.prov-stats dd{margin:0; font-weight:600; font-size:13px; overflow-wrap:anywhe
   <div class="login-card">
     <div class="login-head">
       <span class="brand">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="20" cy="18" r="1.6" fill="currentColor" stroke="none"/></svg>
+        <img src="favicon.svg" alt="" aria-hidden="true">
         Switchboard
       </span>
       <span class="tag">DASHBOARD</span>
@@ -480,7 +481,7 @@ dl.prov-stats dd{margin:0; font-weight:600; font-size:13px; overflow-wrap:anywhe
   <aside class="spine" id="spine" aria-label="Catalog sections">
     <div class="spine-top">
       <span class="brand">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="20" cy="18" r="1.6" fill="currentColor" stroke="none"/></svg>
+        <img src="favicon.svg" alt="" aria-hidden="true">
         Switchboard
       </span>
       <div class="spine-meta" id="spine-meta">—</div>

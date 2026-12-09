@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" alt="Switchboard logo" width="160" height="160"></p>
+
 # Switchboard
 
 Switchboard merges several local OpenAI-compatible providers into a single

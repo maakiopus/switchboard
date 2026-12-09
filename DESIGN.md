@@ -219,6 +219,11 @@ accent.
 - **Shell sidebar** — brand, grouped nav with icons, trusted-browser line and
   Log out pinned at the base; active item is a filled rounded row. The resize
   handle is a `separator` with arrow-key support.
+- **Brand mark** — a dark power strip with three outlets, cord and plug; the
+  master-switch LED is a green blossom knot (source `assets/logo.svg`,
+  mirrored into `cmd/switchboard/assets/` and embedded for `/dash/favicon.svg`;
+  the login card and sidebar brand render it as an `<img>`). One-line tile in
+  the shell palette (`#161616`/`#1e1e1e`/`#393939`, LED `#22c55e`).
 - **Header status pill** — dot + word summarising visible providers, derived
   from the overview payload on entry and refreshed whenever Overview renders.
 - **Buttons** — 32px (28px small), 6px radius, sentence case. Primary is solid

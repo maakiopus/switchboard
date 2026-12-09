@@ -11,6 +11,7 @@ package main
 // device cookie.
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,20 @@ import (
 )
 
 const dashPrefix = "/dash"
+
+// dashLogoSVG is the brand mark (assets/logo.svg in cmd/switchboard/assets,
+// mirrored at the repo root assets/): a power strip whose master-switch LED
+// is a blossom knot. Served unauthenticated at /dash/favicon.svg so the
+// login page can use it too.
+//
+//go:embed assets/logo.svg
+var dashLogoSVG []byte
+
+//go:embed assets/favicon.ico
+var dashFaviconICO []byte
+
+//go:embed assets/apple-touch-icon.png
+var dashAppleTouchIcon []byte
 
 // tcpUp is a cheap liveness probe for one upstream address.
 func tcpUp(addr string, timeout time.Duration) bool {
@@ -98,6 +113,17 @@ func (g *gateway) handleDash(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, dashPrefix+"/", http.StatusFound)
 		return
 	}
+	switch r.URL.Path {
+	case dashPrefix + "/favicon.svg":
+		serveDashAsset(w, "image/svg+xml", dashLogoSVG)
+		return
+	case dashPrefix + "/favicon.ico":
+		serveDashAsset(w, "image/x-icon", dashFaviconICO)
+		return
+	case dashPrefix + "/apple-touch-icon.png":
+		serveDashAsset(w, "image/png", dashAppleTouchIcon)
+		return
+	}
 	if !strings.HasPrefix(r.URL.Path, dashPrefix+"/api/") {
 		if r.URL.Path != dashPrefix+"/" && r.URL.Path != dashPrefix+"/index.html" {
 			http.NotFound(w, r)
@@ -111,13 +137,19 @@ func (g *gateway) handleDash(w http.ResponseWriter, r *http.Request) {
 	g.handleDashAPI(w, r, api)
 }
 
+func serveDashAsset(w http.ResponseWriter, contentType string, body []byte) {
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(body)
+}
+
 func serveDashPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy",
-		"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+		"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 	w.Write([]byte(dashPageHTML))
 }
 

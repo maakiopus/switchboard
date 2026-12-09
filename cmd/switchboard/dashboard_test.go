@@ -1122,6 +1122,49 @@ func TestModelsPayloadCarriesProbeOptOut(t *testing.T) {
 	}
 }
 
+// The brand mark is served unauthenticated (the login page shows it) and
+// the page links it as its favicon. Each extension gets its real bytes/type.
+func TestDashFavicon(t *testing.T) {
+	g, _, _ := testGateway(t)
+	cases := []struct {
+		path string
+		ct   string
+		ok   func([]byte) bool
+	}{
+		{"/dash/favicon.svg", "image/svg+xml", func(b []byte) bool { return strings.Contains(string(b), "<svg") }},
+		{"/dash/favicon.ico", "image/x-icon", func(b []byte) bool { return len(b) > 100 && b[0] == 0 && b[1] == 0 && b[2] == 1 && b[3] == 0 }},
+		{"/dash/apple-touch-icon.png", "image/png", func(b []byte) bool { return len(b) > 8 && string(b[:4]) == "\x89PNG" }},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		g.handleDash(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", tc.path, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != tc.ct {
+			t.Fatalf("%s content-type = %q, want %q", tc.path, ct, tc.ct)
+		}
+		if !tc.ok(rec.Body.Bytes()) {
+			t.Fatalf("%s body does not match its type", tc.path)
+		}
+	}
+	if !strings.Contains(dashPageHTML, `rel="icon" type="image/svg+xml" href="favicon.svg"`) {
+		t.Fatal("dashboard page does not link the favicon")
+	}
+	if !strings.Contains(dashPageHTML, `rel="apple-touch-icon" href="apple-touch-icon.png"`) {
+		t.Fatal("dashboard page does not link the apple-touch-icon")
+	}
+	// Both brand marks (login + sidebar) are <img> tags the CSP must permit.
+	if n := strings.Count(dashPageHTML, `src="favicon.svg"`); n != 2 {
+		t.Fatalf("brand <img> tags = %d, want login + sidebar", n)
+	}
+	rec := httptest.NewRecorder()
+	serveDashPage(rec, httptest.NewRequest(http.MethodGet, "/dash/", nil))
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self' data:") {
+		t.Fatalf("CSP missing img-src 'self' data:: %s", csp)
+	}
+}
+
 // The live probe feed is part of the shipped page, not an optional extra.
 func TestDashPageShipsProbeFeed(t *testing.T) {
 	for _, want := range []string{`id="probe-feed"`, `id="pf-rows"`, `/api/probes/live`, `function pfConnect`, `function paintRoutes`, `function paintComposer`, `class:"route-add-inline"`, `route-models-btn`, `function forgetRoute`} {
