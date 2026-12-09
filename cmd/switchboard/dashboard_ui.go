@@ -60,7 +60,8 @@ input,select,textarea{font:inherit; color:inherit}
 .login-card{width:100%; max-width:420px; background:var(--surface); border:1px solid var(--border-strong); border-radius:12px; box-shadow:var(--shadow-pop)}
 .login-head{display:flex; align-items:center; justify-content:space-between; padding:14px 18px; border-bottom:1px solid var(--border)}
 .brand{display:flex; align-items:center; gap:9px; font-weight:650; letter-spacing:-.01em}
-.brand img{display:block; width:19px; height:19px; border-radius:4px}
+.brand img{display:block; width:26px; height:26px; border-radius:5px}
+.spine .brand img{width:30px; height:30px; border-radius:6px}
 .login-head .tag{font-family:var(--mono); font-size:10.5px; color:var(--subtle); letter-spacing:.08em}
 .login-body{padding:26px 24px 22px}
 .login-body h1{font-size:19px; font-weight:650; letter-spacing:-.015em; margin-bottom:18px}

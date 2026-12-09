@@ -219,15 +219,19 @@ accent.
 - **Shell sidebar** — brand, grouped nav with icons, trusted-browser line and
   Log out pinned at the base; active item is a filled rounded row. The resize
   handle is a `separator` with arrow-key support.
-- **Brand mark** — a dark power strip with three outlets, cord and plug; the
-  master-switch LED is a green blossom knot. Display master is the repo-root
-  `assets/logo.svg` (+ rendered `logo.png`); the login card and sidebar brand
+- **Brand mark** — a dark power strip with three outlets (the display
+  master), cord and plug; the master-switch LED is a green blossom knot.
+  The display master is the repo-root `assets/logo.svg` (+ rendered
+  `logo.png`); the login card and sidebar brand
   render `favicon.svg` as an `<img>`. Palette: `#161616`/`#1e1e1e`/`#393939`,
   LED `#22c55e`. `assets/favicon.svg` is the small-size variant — bolder
   strokes, near-full-bleed strip, no tile border — mirrored into
   `cmd/switchboard/assets/` with its derived `favicon.ico`/
   `apple-touch-icon.png` and embedded by the binary, served at
-  `/dash/favicon.svg` so the subject stays legible at 16px.
+  `/dash/favicon.svg` so the subject stays legible at 16px. That variant
+  shows a single oversized outlet on a short strip instead of three —
+  a wide rectangle in a square tile otherwise renders tiny. In the shell
+  chrome the brand `<img>` renders at 26px (30px in the sidebar).
 - **Header status pill** — dot + word summarising visible providers, derived
   from the overview payload on entry and refreshed whenever Overview renders.
 - **Buttons** — 32px (28px small), 6px radius, sentence case. Primary is solid

@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -1127,16 +1130,22 @@ func TestModelsPayloadCarriesProbeOptOut(t *testing.T) {
 func TestDashFavicon(t *testing.T) {
 	g, _, _ := testGateway(t)
 	// The served bytes must be exactly the embedded small-size variant (not
-	// the display logo): the #4a4a4a strokes exist only in favicon.svg.
+	// the display logo): the 150px single outlet exists only in favicon.svg v2.
 	cases := []struct {
-		path string
-		ct   string
-		want []byte
-		mark string
+		path  string
+		ct    string
+		want  []byte
+		check func([]byte) bool
 	}{
-		{"/dash/favicon.svg", "image/svg+xml", dashFaviconSVG, "#4a4a4a"},
-		{"/dash/favicon.ico", "image/x-icon", dashFaviconICO, ""},
-		{"/dash/apple-touch-icon.png", "image/png", dashAppleTouchIcon, ""},
+		{"/dash/favicon.svg", "image/svg+xml", dashFaviconSVG, func(b []byte) bool {
+			return strings.Contains(string(b), `width="150" height="150"`)
+		}},
+		{"/dash/favicon.ico", "image/x-icon", dashFaviconICO, func(b []byte) bool {
+			return len(b) > 100 && b[4] == 3 && b[6] == 16 // 3 frames, first is 16px
+		}},
+		{"/dash/apple-touch-icon.png", "image/png", dashAppleTouchIcon, func(b []byte) bool {
+			return len(b) > 24 && binary.BigEndian.Uint32(b[16:20]) == 180 && binary.BigEndian.Uint32(b[20:24]) == 180
+		}},
 	}
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
@@ -1150,8 +1159,34 @@ func TestDashFavicon(t *testing.T) {
 		if string(rec.Body.Bytes()) != string(tc.want) {
 			t.Fatalf("%s body != embedded variant bytes", tc.path)
 		}
-		if tc.mark != "" && !strings.Contains(rec.Body.String(), tc.mark) {
-			t.Fatalf("%s body missing variant marker %q (serving display logo?)", tc.path, tc.mark)
+		if !tc.check(rec.Body.Bytes()) {
+			t.Fatalf("%s body fails variant structure check (serving wrong variant?)", tc.path)
+		}
+	}
+	// ETag revalidation: a matching If-None-Match yields 304 with no body.
+	rec0 := httptest.NewRecorder()
+	g.handleDash(rec0, httptest.NewRequest(http.MethodGet, "/dash/favicon.svg", nil))
+	etag := rec0.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("favicon.svg missing ETag")
+	}
+	req304 := httptest.NewRequest(http.MethodGet, "/dash/favicon.svg", nil)
+	req304.Header.Set("If-None-Match", etag)
+	rec304 := httptest.NewRecorder()
+	g.handleDash(rec304, req304)
+	if rec304.Code != 304 || rec304.Body.Len() != 0 {
+		t.Fatalf("If-None-Match: %d body=%d bytes, want 304/0", rec304.Code, rec304.Body.Len())
+	}
+	// Root assets/ mirrors must not drift from the embedded copies.
+	for name, want := range map[string][]byte{
+		"favicon.svg": dashFaviconSVG, "favicon.ico": dashFaviconICO, "apple-touch-icon.png": dashAppleTouchIcon,
+	} {
+		root, err := os.ReadFile(filepath.Join("..", "..", "assets", name))
+		if err != nil {
+			t.Fatalf("read root mirror %s: %v", name, err)
+		}
+		if string(root) != string(want) {
+			t.Fatalf("assets/%s drifted from cmd/switchboard/assets/%s", name, name)
 		}
 	}
 	if !strings.Contains(dashPageHTML, `rel="icon" type="image/svg+xml" href="favicon.svg"`) {

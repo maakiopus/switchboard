@@ -11,7 +11,9 @@ package main
 // device cookie.
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,8 +32,9 @@ const dashPrefix = "/dash"
 
 // Favicon assets (mirrored at the repo root assets/): a power strip whose
 // master-switch LED is a blossom knot. favicon.svg is the small-size variant
-// (bolder, near full-bleed) and serves /dash/favicon.svg unauthenticated so
-// the login page can use it too; logo.svg is the display-size master.
+// (bolder, near full-bleed, single oversized outlet — not the master's
+// three) and serves /dash/favicon.svg unauthenticated so the login page can
+// use it too; logo.svg at the repo root is the display-size master.
 //
 //go:embed assets/favicon.svg
 var dashFaviconSVG []byte
@@ -115,13 +118,13 @@ func (g *gateway) handleDash(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case dashPrefix + "/favicon.svg":
-		serveDashAsset(w, "image/svg+xml", dashFaviconSVG)
+		serveDashAsset(w, r, "image/svg+xml", dashFaviconSVG)
 		return
 	case dashPrefix + "/favicon.ico":
-		serveDashAsset(w, "image/x-icon", dashFaviconICO)
+		serveDashAsset(w, r, "image/x-icon", dashFaviconICO)
 		return
 	case dashPrefix + "/apple-touch-icon.png":
-		serveDashAsset(w, "image/png", dashAppleTouchIcon)
+		serveDashAsset(w, r, "image/png", dashAppleTouchIcon)
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, dashPrefix+"/api/") {
@@ -137,7 +140,16 @@ func (g *gateway) handleDash(w http.ResponseWriter, r *http.Request) {
 	g.handleDashAPI(w, r, api)
 }
 
-func serveDashAsset(w http.ResponseWriter, contentType string, body []byte) {
+func serveDashAsset(w http.ResponseWriter, r *http.Request, contentType string, body []byte) {
+	// ETag revalidation: icon bytes change under stable URLs across deploys,
+	// so caches must be able to notice instead of holding a stale icon 24h.
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:12]) + `"`
+	w.Header().Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	_, _ = w.Write(body)
