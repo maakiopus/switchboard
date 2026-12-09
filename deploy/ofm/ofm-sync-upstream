@@ -21,13 +21,23 @@ WANT="${LINE_PREFIX}http://127.0.0.1:18900|"
 
 [ -s "$KEY_FILE" ] || { echo "ofm-sync-upstream: $KEY_FILE missing" >&2; exit 1; }
 [ -f "$ENV_FILE" ] || { echo "ofm-sync-upstream: $ENV_FILE missing" >&2; exit 1; }
+# Keys are interpolated into a whitespace-separated env line that this root
+# script rewrites: reject anything with whitespace/control characters (a
+# newline would inject arbitrary env lines, a space an extra upstream spec).
+# Key files are owned by their service users, so treat contents as hostile.
+valid_key() {
+    [ -n "$1" ] && [ "${#1}" -le 256 ] || return 1
+    ! printf '%s' "$1" | grep -qE '[[:space:][:cntrl:]]'
+}
 key=$(cat "$KEY_FILE")
+valid_key "$key" || { echo "ofm-sync-upstream: $KEY_FILE contains whitespace/control characters, refusing" >&2; exit 1; }
 want="${WANT}${key}"
 
 # gpt-load (Gemini AI Studio + Codex + Antigravity pools) is a second keyed
 # upstream. Keep it on the same line so an OFM sync does not drop it.
 if [ -s "$LLM_KEY_FILE" ]; then
     gl_key=$(cat "$LLM_KEY_FILE")
+    valid_key "$gl_key" || { echo "ofm-sync-upstream: $LLM_KEY_FILE contains whitespace/control characters, refusing" >&2; exit 1; }
     want="$want http://127.0.0.1:18902|${gl_key}"
 fi
 

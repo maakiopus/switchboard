@@ -65,21 +65,31 @@ wait_http() {
     tries="${2:-15}"
     pattern="${3:-}"
     header="${4:-}"
+    # Secrets travel via a 0600 header file, never curl argv (world-readable
+    # in /proc/<root-pid>/cmdline while curl runs).
+    hdrfile=""
+    if [ -n "$header" ]; then
+        hdrfile=$(mktemp /tmp/llmstack-hdr.XXXXXX) || hdrfile="/tmp/llmstack-hdr.$$"
+        chmod 0600 "$hdrfile" 2>/dev/null
+        printf '%s\n' "$header" > "$hdrfile"
+    fi
     i=0
     while [ "$i" -lt "$tries" ]; do
-        if [ -n "$header" ]; then
-            body=$(curl -fsS -m 4 -H "$header" "$url" 2>/dev/null) || body=""
+        if [ -n "$hdrfile" ]; then
+            body=$(curl -fsS -m 4 -H @"$hdrfile" "$url" 2>/dev/null) || body=""
         else
             body=$(curl -fsS -m 4 "$url" 2>/dev/null) || body=""
         fi
         if [ -n "$body" ]; then
             if [ -z "$pattern" ] || printf '%s' "$body" | grep -q "$pattern"; then
+                [ -n "$hdrfile" ] && rm -f "$hdrfile"
                 return 0
             fi
         fi
         i=$((i + 1))
         sleep 1
     done
+    [ -n "$hdrfile" ] && rm -f "$hdrfile"
     return 1
 }
 
@@ -131,8 +141,14 @@ notify_discord() {
         payload=$(printf '{"content":"%s","allowed_mentions":{"parse":[]}}' "$escaped")
     fi
     [ -n "$payload" ] || return 0
+    # The webhook URL is itself a secret: pass it via a 0600 curl config
+    # file, never argv (visible in /proc/<pid>/cmdline).
+    cfg=$(mktemp /tmp/llmstack-curl.XXXXXX) || cfg="/tmp/llmstack-curl.$$"
+    chmod 0600 "$cfg" 2>/dev/null
+    printf 'url = "%s"\n' "$url" > "$cfg"
     code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 -X POST \
-        -H 'Content-Type: application/json' --data "$payload" "$url" 2>/dev/null) || code="000"
+        -H 'Content-Type: application/json' --data "$payload" --config "$cfg" 2>/dev/null) || code="000"
+    rm -f "$cfg"
     [ -n "${LLMSTACK_NOTIFY_DEBUG:-}" ] && printf 'notify: HTTP %s\n' "$code" >&2
     case "$code" in 2*) return 0 ;; *) log "notify: webhook returned ${code}"; return 0 ;; esac
 }

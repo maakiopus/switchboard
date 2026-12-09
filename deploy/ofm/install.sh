@@ -93,7 +93,12 @@ case "$listen" in
 esac
 SECRET=$(sed -n 's/^PROXY_SECRET=//p' /opt/switchboard/env 2>/dev/null | head -1)
 if [ -n "$SECRET" ]; then
-    curl -fsS -m 30 -X POST -H "${SECRET}: password" "http://${proxy_addr}/refresh" >/dev/null 2>&1 || true
+    # Header via a 0600 file, never argv (visible in /proc while curl runs).
+    hdr=$(mktemp /tmp/ofm-hdr.XXXXXX) || hdr="/tmp/ofm-hdr.$$"
+    chmod 0600 "$hdr" 2>/dev/null
+    printf '%s: password\n' "$SECRET" > "$hdr"
+    curl -fsS -m 30 -X POST -H @"$hdr" "http://${proxy_addr}/refresh" >/dev/null 2>&1 || true
+    rm -f "$hdr"
 else
     curl -fsS -m 30 -X POST "http://${proxy_addr}/refresh" >/dev/null 2>&1 || true
 fi

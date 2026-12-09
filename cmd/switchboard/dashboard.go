@@ -521,6 +521,10 @@ func (g *gateway) dashProvidersPut(w http.ResponseWriter, r *http.Request) {
 			errJSON(w, http.StatusBadRequest, "dashboard port out of range for "+addr)
 			return
 		}
+		if err := g.validateDashboardPort(addr, port); err != nil {
+			errJSON(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	g.store.setProviderPrefsAll(body.Order, body.Hidden, body.NoProbe)
 	for addr, port := range body.DashboardPorts {

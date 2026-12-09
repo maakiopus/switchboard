@@ -30,6 +30,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -37,6 +38,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // providerDashPrefix is the path segment under /dash that carries embedded
@@ -59,6 +61,53 @@ func resolveDashboardPort(u *upstream, override int) int {
 		}
 	}
 	return 0
+}
+
+// validateDashboardPort guards the port override at save time: the override
+// must answer with an HTML dashboard on the provider's own host, and must not
+// collide with switchboard's listener or another provider's API port. Without
+// this, a script running in an embedded provider page (same-origin, ambient
+// dash session) could repoint a provider's embed at any loopback HTTP service
+// on the host and read the responses through the proxy.
+func (g *gateway) validateDashboardPort(addr string, port int) error {
+	if port == 0 {
+		return nil
+	}
+	snap := g.snap.Load()
+	if snap == nil {
+		return fmt.Errorf("catalog unavailable")
+	}
+	var self *upstream
+	for _, u := range snap.all {
+		if u.addr == addr {
+			self = u
+			continue
+		}
+		if u.port == port {
+			return fmt.Errorf("dashboard port %d is %s's API port", port, u.addr)
+		}
+	}
+	if self == nil {
+		return fmt.Errorf("unknown provider %s", addr)
+	}
+	if sp := selfPort(g.cfg.listen); sp != 0 && sp == port {
+		return fmt.Errorf("dashboard port %d is switchboard's own listener", port)
+	}
+	target := dashboardTarget(self, port)
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(target.String() + "/")
+	if err != nil {
+		return fmt.Errorf("dashboard port %d on %s unreachable: %v", port, addr, err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("dashboard port %d on %s answered HTTP %d", port, addr, resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(strings.ToLower(ct), "text/html") {
+		return fmt.Errorf("dashboard port %d on %s did not answer with an HTML dashboard", port, addr)
+	}
+	return nil
 }
 
 // dashboardTarget builds the upstream URL for a provider dashboard request.

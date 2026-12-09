@@ -172,6 +172,16 @@ type store struct {
 	mu    sync.RWMutex
 	st    stateFile
 	dirty bool
+	// gen counts mutations; flush only clears dirty when no mutation landed
+	// during its write window, so a revocation committed mid-write is never
+	// silently dropped from disk (and resurrected by a restart).
+	gen uint64
+}
+
+// markDirtyLocked records a mutation. Callers must hold s.mu.
+func (s *store) markDirtyLocked() {
+	s.dirty = true
+	s.gen++
 }
 
 func openStore(path string) *store {
@@ -236,6 +246,7 @@ func (s *store) flush() {
 		log.Printf("dash: state encode: %v", err)
 		return
 	}
+	genAtWrite := s.gen
 	path := s.path
 	s.mu.Unlock()
 
@@ -255,7 +266,9 @@ func (s *store) flush() {
 		return
 	}
 	s.mu.Lock()
-	s.dirty = false
+	if s.gen == genAtWrite {
+		s.dirty = false
+	}
 	s.mu.Unlock()
 }
 
@@ -306,7 +319,7 @@ func (s *store) ensureBootstrap(plain string) *apiToken {
 				if old != t && old.Bootstrap {
 					old.Bootstrap = false
 					old.Revoked = true
-					s.dirty = true
+					s.markDirtyLocked()
 				}
 			}
 			return t
@@ -327,7 +340,7 @@ func (s *store) ensureBootstrap(plain string) *apiToken {
 		}
 	}
 	s.st.Tokens = append(s.st.Tokens, t)
-	s.dirty = true
+	s.markDirtyLocked()
 	return t
 }
 
@@ -349,7 +362,7 @@ func (s *store) demoteBootstrap(name string) {
 		changed++
 	}
 	if changed > 0 {
-		s.dirty = true
+		s.markDirtyLocked()
 	}
 }
 
@@ -389,7 +402,7 @@ func (s *store) noteTokenUse(id, ip string) {
 			}
 		}
 	}
-	s.dirty = true
+	s.markDirtyLocked()
 	s.mu.Unlock()
 }
 
@@ -412,7 +425,7 @@ func (s *store) createToken(name string, expires *time.Time) (string, apiToken) 
 	}
 	s.mu.Lock()
 	s.st.Tokens = append(s.st.Tokens, &t)
-	s.dirty = true
+	s.markDirtyLocked()
 	s.mu.Unlock()
 	return plain, t
 }
@@ -430,7 +443,7 @@ func (s *store) updateToken(id string, fn func(*apiToken) bool) bool {
 		if !fn(t) {
 			return false
 		}
-		s.dirty = true
+		s.markDirtyLocked()
 		return true
 	}
 	return false
@@ -447,7 +460,7 @@ func (s *store) deleteToken(id string) bool {
 			return false
 		}
 		s.st.Tokens = append(s.st.Tokens[:i], s.st.Tokens[i+1:]...)
-		s.dirty = true
+		s.markDirtyLocked()
 		return true
 	}
 	return false
@@ -464,7 +477,7 @@ func (s *store) createDevice(name, fingerprint, ua, ip string) (string, device) 
 	}
 	s.mu.Lock()
 	s.st.Devices = append(s.st.Devices, &d)
-	s.dirty = true
+	s.markDirtyLocked()
 	s.mu.Unlock()
 	return secret, d
 }
@@ -489,7 +502,7 @@ func (s *store) rotateDeviceSecret(id, secret string) {
 		if d.ID == id {
 			d.SecretHash = tokenHash(secret)
 			d.LastSeen = time.Now().UTC()
-			s.dirty = true
+			s.markDirtyLocked()
 			return
 		}
 	}
@@ -504,7 +517,7 @@ func (s *store) touchDevice(id, ip string) {
 			if ip != "" {
 				d.LastIP = ip
 			}
-			s.dirty = true
+			s.markDirtyLocked()
 			return
 		}
 	}
@@ -527,7 +540,7 @@ func (s *store) deleteDevice(id string) bool {
 	for i, d := range s.st.Devices {
 		if d.ID == id {
 			s.st.Devices = append(s.st.Devices[:i], s.st.Devices[i+1:]...)
-			s.dirty = true
+			s.markDirtyLocked()
 			return true
 		}
 	}
@@ -579,7 +592,7 @@ func (s *store) setProviderPrefsAll(order, hidden, noProbe []string) {
 	for _, k := range noProbe {
 		ensure(k).NoProbe = true
 	}
-	s.dirty = true
+	s.markDirtyLocked()
 }
 
 // setDashboardPort sets (or clears, with 0) one provider's dashboard port
@@ -599,7 +612,7 @@ func (s *store) setDashboardPort(addr string, port int) {
 		s.st.Providers[addr] = p
 	}
 	p.DashboardPort = port
-	s.dirty = true
+	s.markDirtyLocked()
 }
 
 // probeDisabled reports whether scheduled checks skip this provider address.
@@ -653,7 +666,7 @@ func (s *store) setModelHiddenAuto(ids []string, hidden, auto bool) {
 		}
 		delete(s.st.Models, id)
 	}
-	s.dirty = true
+	s.markDirtyLocked()
 }
 
 // hideReason reports why an id is hidden: hideAuto, hideManual or "" when the
@@ -700,7 +713,7 @@ func (s *store) setProbe(id string, r probeRecord) {
 	}
 	rec := r
 	s.st.Probes[id] = &rec
-	s.dirty = true
+	s.markDirtyLocked()
 }
 
 // probes returns a copy of every stored probe result.
@@ -728,7 +741,7 @@ func (s *store) pruneProbes(keep map[string]bool) int {
 		}
 	}
 	if dropped > 0 {
-		s.dirty = true
+		s.markDirtyLocked()
 	}
 	return dropped
 }
@@ -758,7 +771,7 @@ func (s *store) removeAutoRoute(category string) {
 	defer s.mu.Unlock()
 	if _, ok := s.st.AutoRoutes[category]; ok {
 		delete(s.st.AutoRoutes, category)
-		s.dirty = true
+		s.markDirtyLocked()
 	}
 }
 
@@ -793,7 +806,7 @@ func (s *store) setRoutingPolicy(p routingPolicy) {
 	s.mu.Lock()
 	cp := p
 	s.st.Routing = &cp
-	s.dirty = true
+	s.markDirtyLocked()
 	s.mu.Unlock()
 }
 
@@ -805,11 +818,11 @@ func (s *store) setAutoRoute(category string, enabled bool, minScore float64) {
 	}
 	if !enabled && minScore == 0 {
 		delete(s.st.AutoRoutes, category)
-		s.dirty = true
+		s.markDirtyLocked()
 		return
 	}
 	s.st.AutoRoutes[category] = &autoRoute{Enabled: enabled, MinScore: minScore}
-	s.dirty = true
+	s.markDirtyLocked()
 }
 
 // ---------------------------------------------------------------- aliases
@@ -831,14 +844,14 @@ func (s *store) setAlias(model, slug string) {
 		s.st.Aliases = map[string]string{}
 	}
 	s.st.Aliases[model] = slug
-	s.dirty = true
+	s.markDirtyLocked()
 }
 
 func (s *store) deleteAlias(model string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.st.Aliases, model)
-	s.dirty = true
+	s.markDirtyLocked()
 }
 
 // ---------------------------------------------------------------- events
@@ -850,7 +863,7 @@ func (s *store) addEvent(kind, message string) {
 	if len(s.st.Events) > 500 {
 		s.st.Events = s.st.Events[len(s.st.Events)-500:]
 	}
-	s.dirty = true
+	s.markDirtyLocked()
 }
 
 func (s *store) events(limit int) []auditEvent {

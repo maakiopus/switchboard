@@ -12,6 +12,30 @@ import (
 	"time"
 )
 
+// Provider-controlled catalog ids with whitespace/control characters must be
+// rejected at ingestion so they cannot forge log/audit lines downstream.
+func TestFetchCatalogRejectsControlCharIDs(t *testing.T) {
+	g, _, _ := testGateway(t)
+	g.client = http.DefaultClient
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"data":[{"id":"good-1"},{"id":"evil\nforged line"},{"id":"bad\rid"},{"id":"with space"},{"id":"tab\tid"}]}`)
+	}))
+	defer srv.Close()
+
+	up := &upstream{url: mustURL(t, srv.URL), timeout: 5 * time.Second}
+	cat, err := g.fetchCatalog(up)
+	if err != nil {
+		t.Fatalf("fetchCatalog: %v", err)
+	}
+	if len(cat.ids) != 1 || cat.ids[0] != "good-1" {
+		t.Fatalf("ids = %v, want [good-1]", cat.ids)
+	}
+	if validCatalogID("a/b:c@d+e") != true || validCatalogID("a b") != false {
+		t.Fatal("validCatalogID sanity check failed")
+	}
+}
+
 func TestClassifyFailure(t *testing.T) {
 	cases := []struct {
 		status int

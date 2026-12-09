@@ -24,6 +24,11 @@ LOCK_FILE="/run/ofm-update.lock"
 HEALTH="http://127.0.0.1:18900/health"
 MODELS="http://127.0.0.1:18900/v1/models"
 NPM_REGISTRY="https://registry.npmjs.org/"
+# Optional supply-chain pin: if this file exists, it must contain the exact
+# 40-hex commit allowed to deploy; any other tip aborts before reset/npm.
+# Absent = track upstream main unpinned (log warns). Bump by updating the pin
+# deliberately after reviewing the new commit.
+PIN_FILE="/usr/local/lib/llmstack/ofm-pinned-sha"
 
 # Pre-flight checks before taking locks or mutating state.
 for cmd in git node npm curl rc-service su flock cp; do
@@ -106,6 +111,17 @@ fi
 
 new=$(dmons_sh "git -C '$REPO_DIR' rev-parse FETCH_HEAD" 2>/dev/null || true)
 is_sha40 "$new" || { log "ofm: cannot read valid FETCH_HEAD"; exit 1; }
+
+if [ -s "$PIN_FILE" ]; then
+    pin=$(tr -d '[:space:]' < "$PIN_FILE")
+    is_sha40 "$pin" || { log "ofm: invalid pin in $PIN_FILE, aborting"; exit 1; }
+    if [ "$new" != "$pin" ]; then
+        log "ofm: upstream tip $(short_sha "$new") != pinned $(short_sha "$pin"), aborting before reset"
+        exit 1
+    fi
+else
+    log "ofm: warning: no pin at $PIN_FILE — trusting upstream main unpinned"
+fi
 
 if [ "$old" = "$new" ]; then
     log "ofm: up to date ($(short_sha "$new"))"

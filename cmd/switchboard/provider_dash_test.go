@@ -277,29 +277,80 @@ func TestProvidersPutDashboardPorts(t *testing.T) {
 	fp := "0123456789abcdef0123456789abcdef"
 	cookies := loginOnce(t, g, bot, fp)
 
+	// HTML dashboard stub (valid override target) and a JSON-only stub
+	// (must be rejected: not a dashboard).
+	htmlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		io.WriteString(w, `<!doctype html><title>dash</title>`)
+	}))
+	defer htmlSrv.Close()
+	jsonSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"ok":true}`)
+	}))
+	defer jsonSrv.Close()
+	htmlPort := atoi(mustURL(t, htmlSrv.URL).Port())
+	jsonPort := atoi(mustURL(t, jsonSrv.URL).Port())
+
 	u := &upstream{name: "a:1", addr: "127.0.0.1:18900", port: 18900,
 		models: []string{"m"}, entries: map[string]json.RawMessage{}}
 	snap, _, _ := buildIndex([]*upstream{u}, map[string]providerPref{}, nil)
 	g.snap.Store(snap)
 
-	rec := dashReq(g, http.MethodPut, "/dash/api/providers",
-		`{"order":["127.0.0.1:18900"],"dashboard_ports":{"127.0.0.1:18900":18999}}`, cookies, fp)
+	put := func(body string) *httptest.ResponseRecorder {
+		return dashReq(g, http.MethodPut, "/dash/api/providers", body, cookies, fp)
+	}
+
+	// Valid: override probes as an HTML dashboard on the provider host.
+	rec := put(`{"order":["127.0.0.1:18900"],"dashboard_ports":{"127.0.0.1:18900":` + itoa(htmlPort) + `}}`)
 	if rec.Code != 200 {
-		t.Fatalf("put: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("put valid: %d %s", rec.Code, rec.Body.String())
 	}
 	list := g.providerList()
-	if len(list) != 1 || list[0].DashboardPort != 18999 || list[0].DashboardPortResolved != 18999 {
+	if len(list) != 1 || list[0].DashboardPort != htmlPort || list[0].DashboardPortResolved != htmlPort {
 		t.Fatalf("list = %+v", list)
 	}
 
-	rec = dashReq(g, http.MethodPut, "/dash/api/providers",
-		`{"dashboard_ports":{"127.0.0.1:18900":70000}}`, cookies, fp)
-	if rec.Code != 400 {
+	// Rejected: JSON-only service is not a dashboard.
+	if rec := put(`{"dashboard_ports":{"127.0.0.1:18900":` + itoa(jsonPort) + `}}`); rec.Code != 400 {
+		t.Fatalf("non-html port must be rejected: %d %s", rec.Code, rec.Body.String())
+	}
+	// Rejected: unreachable port.
+	if rec := put(`{"dashboard_ports":{"127.0.0.1:18900":59999}}`); rec.Code != 400 {
+		t.Fatalf("unreachable port must be rejected: %d %s", rec.Code, rec.Body.String())
+	}
+	// Rejected: another provider's API port.
+	other := &upstream{name: "b:2", addr: "127.0.0.1:" + itoa(htmlPort), port: htmlPort,
+		models: []string{"n"}, entries: map[string]json.RawMessage{}}
+	snap2, _, _ := buildIndex([]*upstream{u, other}, map[string]providerPref{}, nil)
+	g.snap.Store(snap2)
+	if rec := put(`{"dashboard_ports":{"127.0.0.1:18900":` + itoa(htmlPort) + `}}`); rec.Code != 400 {
+		t.Fatalf("other provider's API port must be rejected: %d %s", rec.Code, rec.Body.String())
+	}
+
+	if rec := put(`{"dashboard_ports":{"127.0.0.1:18900":70000}}`); rec.Code != 400 {
 		t.Fatalf("range check: %d %s", rec.Code, rec.Body.String())
 	}
-	rec = dashReq(g, http.MethodPut, "/dash/api/providers",
-		`{"dashboard_ports":{"127.0.0.1:9":18999}}`, cookies, fp)
-	if rec.Code != 400 {
+	if rec := put(`{"dashboard_ports":{"127.0.0.1:9":18999}}`); rec.Code != 400 {
 		t.Fatalf("unknown provider check: %d %s", rec.Code, rec.Body.String())
 	}
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var b []byte
+	for n > 0 {
+		b = append([]byte{byte('0' + n%10)}, b...)
+		n /= 10
+	}
+	if neg {
+		return "-" + string(b)
+	}
+	return string(b)
 }

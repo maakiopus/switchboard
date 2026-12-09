@@ -1532,6 +1532,18 @@ func (g *gateway) logDiscovered(u *upstream) {
 	log.Printf("discovered %s origin=%s addr=%s models=%d", u.name, u.origin, u.addr, len(u.models))
 }
 
+// validCatalogID rejects provider-supplied model ids carrying whitespace or
+// control characters. Ids flow into logs and audit events (and on to
+// Discord); an embedded newline would forge log/audit lines (CWE-117).
+func validCatalogID(id string) bool {
+	for _, r := range id {
+		if r < 0x20 || r == 0x7f || r == ' ' {
+			return false
+		}
+	}
+	return true
+}
+
 var errProbeSilent = errors.New("silent")
 
 func (g *gateway) explicitUpstreams() []*upstream {
@@ -1701,7 +1713,7 @@ func (g *gateway) fetchCatalog(u *upstream) (*catalog, error) {
 			id, _ = m["display_name"].(string)
 		}
 		id = strings.TrimSpace(id)
-		if id == "" || seen[id] {
+		if id == "" || seen[id] || !validCatalogID(id) {
 			return
 		}
 		seen[id] = true

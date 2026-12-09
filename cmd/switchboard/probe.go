@@ -272,7 +272,11 @@ func probeQuota(rec probeRecord) bool {
 
 // auditList joins model ids for one terse audit line.
 func auditList(ids []string) string {
-	list := strings.Join(ids, ", ")
+	safe := make([]string, len(ids))
+	for i, id := range ids {
+		safe[i] = logSafe(id)
+	}
+	list := strings.Join(safe, ", ")
 	if len(list) > 180 {
 		list = list[:177] + "..."
 	}

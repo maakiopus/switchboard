@@ -76,11 +76,18 @@ SECRET=$(sed -n 's/^PROXY_SECRET=//p' /opt/switchboard/env 2>/dev/null | head -1
 refresh_out=$(mktemp /tmp/llmstack-refresh.XXXXXX) || refresh_out="/tmp/llmstack-refresh.$$"
 
 do_refresh() {
+    # The secret travels as a header NAME via a 0600 header file, never argv
+    # (world-readable in /proc for the whole curl window).
     if [ -n "$SECRET" ]; then
-        curl -fsS -m 30 -X POST -H "${SECRET}: password" "${PROXY_URL}/refresh" >"$refresh_out" 2>&1
-    else
-        curl -fsS -m 30 -X POST "${PROXY_URL}/refresh" >"$refresh_out" 2>&1
+        hdr=$(mktemp /tmp/llmstack-hdr.XXXXXX) || hdr="/tmp/llmstack-hdr.$$"
+        chmod 0600 "$hdr" 2>/dev/null
+        printf '%s: password\n' "$SECRET" > "$hdr"
+        curl -fsS -m 30 -X POST -H @"$hdr" "${PROXY_URL}/refresh" >"$refresh_out" 2>&1
+        rc=$?
+        rm -f "$hdr"
+        return $rc
     fi
+    curl -fsS -m 30 -X POST "${PROXY_URL}/refresh" >"$refresh_out" 2>&1
 }
 
 if retry 3 2 do_refresh && grep -q '"ok":true' "$refresh_out"; then
