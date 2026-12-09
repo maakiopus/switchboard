@@ -1,0 +1,100 @@
+#!/bin/sh
+# llmstack-update — bring ofm to its latest upstream, then rescan the switchboard
+# index. switchboard is image-only now and gpt-load is a pinned image. Safe on cron.
+#
+#   llmstack-update                update everything, then refresh the index
+#   llmstack-update --check        report local vs upstream + proxy health
+#   llmstack-update --notify-test  send a test Discord webhook alert
+#
+# Cron: /etc/crontabs/root, daily.
+
+. /usr/local/lib/llmstack/common.sh
+
+if [ "${1:-}" = "--notify-test" ]; then
+    notify_discord "${HOST_SHORT}: llmstack-update notification test"
+    log "notify: test sent"
+    exit 0
+fi
+
+PROXY_URL="$(switchboard_base_url)"
+
+if [ "${1:-}" = "--check" ]; then
+    local_sha=$(su -s /bin/sh dmons -c "export HOME=/home/dmons; git -C /opt/ofm/repo rev-parse HEAD" 2>/dev/null || true)
+    remote_sha=$(su -s /bin/sh dmons -c "export HOME=/home/dmons; GIT_TERMINAL_PROMPT=0 git -C /opt/ofm/repo ls-remote origin refs/heads/main" 2>/dev/null | awk 'NR==1{print $1}')
+    if [ -n "$local_sha" ] && [ -n "$remote_sha" ]; then
+        if [ "$local_sha" = "$remote_sha" ]; then
+            log "ofm: $(short_sha "$local_sha") (up to date)"
+        else
+            log "ofm: $(short_sha "$local_sha") -> $(short_sha "$remote_sha") (update available)"
+        fi
+    else
+        log "ofm: local=${local_sha:-unknown} upstream=${remote_sha:-unreachable}"
+    fi
+    health=$(curl -fsS -m 5 "${PROXY_URL}/healthz" 2>/dev/null) || health=""
+    if [ -n "$health" ]; then
+        models=$(printf '%s' "$health" | grep -o '"models":[0-9]*' | head -1 | cut -d: -f2)
+        log "switchboard: ${PROXY_URL} (${models:-?} models)"
+    else
+        log "switchboard: ${PROXY_URL} unreachable"
+    fi
+    exit 0
+fi
+
+exec 9>"/run/llmstack-update.lock"
+if ! flock -n 9; then
+    log "llmstack-update: another instance is already running, skipping"
+    exit 0
+fi
+
+rc=0
+
+# Children skip their own EXIT-trap notification when we call them, so one
+# failure produces exactly one Discord message with the updater's tail output.
+LLMSTACK_RUNNING=1
+export LLMSTACK_RUNNING
+
+run_updater() {
+    name="$1"
+    shift
+    out=$(mktemp /tmp/llmstack.XXXXXX) || out="/tmp/llmstack.$$"
+    "$@" >"$out" 2>&1
+    code=$?
+    cat "$out"
+    if [ "$code" -eq 0 ]; then
+        rm -f "$out"
+        return 0
+    fi
+    notify_discord "${HOST_SHORT}: ${name} update FAILED (exit ${code})
+$(tail -n 15 "$out")"
+    rm -f "$out"
+    return 1
+}
+
+run_updater ofm /usr/local/sbin/update-ofm || rc=1
+
+SECRET=$(sed -n 's/^PROXY_SECRET=//p' /opt/switchboard/env 2>/dev/null | head -1)
+refresh_out=$(mktemp /tmp/llmstack-refresh.XXXXXX) || refresh_out="/tmp/llmstack-refresh.$$"
+
+do_refresh() {
+    if [ -n "$SECRET" ]; then
+        curl -fsS -m 30 -X POST -H "${SECRET}: password" "${PROXY_URL}/refresh" >"$refresh_out" 2>&1
+    else
+        curl -fsS -m 30 -X POST "${PROXY_URL}/refresh" >"$refresh_out" 2>&1
+    fi
+}
+
+if retry 3 2 do_refresh && grep -q '"ok":true' "$refresh_out"; then
+    # The response also carries per-upstream "models" counts; take the
+    # first occurrence (the merged index total), not the last one.
+    models=$(grep -o '"models":[0-9]*' "$refresh_out" | head -1 | cut -d: -f2)
+    log "index: ${models:-?} models"
+else
+    err=$(tail -n 5 "$refresh_out")
+    log "index: refresh failed (${PROXY_URL}/refresh): ${err}"
+    notify_discord "${HOST_SHORT}: switchboard index refresh FAILED (${PROXY_URL}/refresh)
+${err}"
+    rc=1
+fi
+rm -f "$refresh_out"
+
+exit "$rc"

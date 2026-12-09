@@ -1,0 +1,9 @@
+.token
+/proxy
+logs/
+.playwright-cli/
+.zen-models.json
+*.tar
+.impeccable/review/*.png
+.impeccable/questions/
+deploy/zen/zen-proxy

@@ -1,0 +1,22 @@
+# zen-proxy (12errh/zen-proxy) — Bun is required: the Zen gateway fingerprints
+# the TLS stack and 429s Node's fetch even with identical headers.
+# Build context is this file's directory only for hosts that can build; the
+# reference stack host cannot (no fuse/overlay), so there the image is assembled off-host and
+# `podman load`ed (see SETUP.md §16).
+FROM oven/bun:1-alpine AS src
+RUN apk add --no-cache curl tar \
+ && curl -fsSL https://codeload.github.com/12errh/zen-proxy/tar.gz/refs/heads/main -o /tmp/zen.tgz \
+ && tar -xzf /tmp/zen.tgz -C /tmp \
+ && mkdir -p /app/public \
+ && cp /tmp/zen-proxy-main/zen-proxy.mjs /tmp/zen-proxy-main/agent-preamble.txt \
+       /tmp/zen-proxy-main/agent-tools.json /tmp/zen-proxy-main/models.json \
+       /tmp/zen-proxy-main/package.json /app/ \
+ && cp /tmp/zen-proxy-main/public/index.html /app/public/index.html \
+ && rm -rf /tmp/zen.tgz /tmp/zen-proxy-main
+
+FROM oven/bun:1-alpine
+WORKDIR /app
+COPY --from=src /app ./
+ENV HOST=127.0.0.1 PORT=8788 ZEN_PROXY_CONFIG=/data/zen-proxy.json
+EXPOSE 8788
+ENTRYPOINT ["bun", "/app/zen-proxy.mjs"]

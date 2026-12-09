@@ -1,0 +1,469 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestClassifyFailure(t *testing.T) {
+	cases := []struct {
+		status int
+		body   string
+		want   failClass
+	}{
+		{429, "quota", failQuota},
+		{402, "payment required", failQuota},
+		{401, "bad key", failAuth},
+		{403, "plan does not include model x", failAuth},
+		{404, "model not found", failModelGone},
+		{410, "gone", failModelGone},
+		{408, "", failTransient},
+		{500, "boom", failTransient},
+		{502, "", failTransient},
+		{0, "dial refused", failTransient},
+		{400, `{"error":{"message":"model not supported on this plan"}}`, failModelGone},
+		{400, `{"error":{"message":"invalid temperature"}}`, failTerminal},
+		{422, `{"error":{"message":"messages must not be empty"}}`, failTerminal},
+		{301, "", failTerminal},
+	}
+	for _, c := range cases {
+		if got := classifyFailure(c.status, c.body, 0); got != c.want {
+			t.Errorf("classify(%d, %q) = %s, want %s", c.status, c.body, got, c.want)
+		}
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
+	if d := parseRetryAfter("90", now); d != 90*time.Second {
+		t.Errorf("seconds = %v", d)
+	}
+	if d := parseRetryAfter(now.Add(2*time.Minute).Format(http.TimeFormat), now); d != 2*time.Minute {
+		t.Errorf("date = %v", d)
+	}
+	if d := parseRetryAfter(now.Add(-time.Minute).Format(http.TimeFormat), now); d != 0 {
+		t.Errorf("past date = %v, want 0", d)
+	}
+	if d := parseRetryAfter("soon", now); d != 0 {
+		t.Errorf("garbage = %v, want 0", d)
+	}
+}
+
+func TestCooldownFor(t *testing.T) {
+	if d := cooldownFor(failQuota, 42*time.Second, 5); d != 42*time.Second {
+		t.Errorf("retry-after should win, got %v", d)
+	}
+	if d := cooldownFor(failQuota, 72*time.Hour, 1); d != 24*time.Hour {
+		t.Errorf("retry-after cap = %v", d)
+	}
+	if d := cooldownFor(failTransient, 0, 1); d != 10*time.Second {
+		t.Errorf("transient streak1 = %v", d)
+	}
+	if d := cooldownFor(failTransient, 0, 3); d != 40*time.Second {
+		t.Errorf("transient streak3 = %v", d)
+	}
+	if d := cooldownFor(failTransient, 0, 99); d != 5*time.Minute {
+		t.Errorf("transient cap = %v", d)
+	}
+	if d := cooldownFor(failAuth, 0, 1); d != 5*time.Minute {
+		t.Errorf("auth streak1 = %v", d)
+	}
+}
+
+func TestBuildIndexByID(t *testing.T) {
+	uA := &upstream{name: "a:1", addr: "127.0.0.1:1", models: []string{"m", "only-a"}, entries: map[string]json.RawMessage{}}
+	uB := &upstream{name: "b:2", addr: "127.0.0.1:2", models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	snap, _, _ := buildIndex([]*upstream{uA, uB}, map[string]providerPref{}, nil)
+	ups := snap.providersFor("m")
+	if len(ups) != 2 || ups[0] != uA || ups[1] != uB {
+		t.Fatalf("byID order = %v", ups)
+	}
+	if snap.models["m"] != uA {
+		t.Fatal("winner should stay the first provider")
+	}
+	// A hidden provider drops out of byID entirely.
+	snap, _, _ = buildIndex([]*upstream{uA, uB}, map[string]providerPref{"127.0.0.1:2": {Hidden: true}}, nil)
+	if ups := snap.providersFor("m"); len(ups) != 1 || ups[0] != uA {
+		t.Fatalf("hidden provider in byID: %v", ups)
+	}
+}
+
+func routingUpstream(t *testing.T, server *httptest.Server, name, addr, model string) *upstream {
+	t.Helper()
+	return &upstream{name: name, addr: addr, url: mustURL(t, server.URL),
+		models: []string{model}, entries: map[string]json.RawMessage{}}
+}
+
+func explicitPost(t *testing.T, g *gateway, model string, stream bool) *httptest.ResponseRecorder {
+	t.Helper()
+	raw := []byte(`{"model":"` + model + `","messages":[{"role":"user","content":"hi"}],"stream":` + map[bool]string{true: "true", false: "false"}[stream] + `}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	g.serveInference(rec, req, time.Now())
+	return rec
+}
+
+func TestExplicitSameIDFailover(t *testing.T) {
+	g, _, _ := testGateway(t)
+
+	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "120")
+		w.WriteHeader(http.StatusTooManyRequests)
+		io.WriteString(w, `{"error":{"message":"quota exhausted"}}`)
+	}))
+	defer busy.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"choices":[{"message":{"content":"served"}}]}`)
+	}))
+	defer good.Close()
+
+	uA := routingUpstream(t, busy, "busy:1", "127.0.0.1:1", "m")
+	uB := routingUpstream(t, good, "good:2", "127.0.0.1:2", "m")
+	snap, _, _ := buildIndex([]*upstream{uA, uB}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	rec := explicitPost(t, g, "m", false)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "served") {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// The model-keyed probe ledger ends on the winning outcome (2 checks);
+	// the per-provider failure lives in router health below.
+	if pr := g.store.probes()["m"]; !pr.OK || pr.Checks != 2 {
+		t.Fatalf("probe evidence = %+v", pr)
+	}
+	health := g.router.snapshot()
+	if h := health[routeKey("127.0.0.1:1", "m")]; h.FailStreak != 1 || h.CooldownUntil.IsZero() {
+		t.Fatalf("busy health = %+v", h)
+	}
+	if h := health[routeKey("127.0.0.1:2", "m")]; h.Successes != 1 {
+		t.Fatalf("good health = %+v", h)
+	}
+	// The next request starts at the healthy provider.
+	cands := g.explicitCandidates("m", snap)
+	if len(cands) != 2 || cands[0].Up != uB {
+		t.Fatalf("next order = %+v", cands)
+	}
+}
+
+func TestExplicitTerminalPassthrough(t *testing.T) {
+	g, _, _ := testGateway(t)
+	var goodHits atomic.Int32
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"error":{"message":"invalid temperature"}}`)
+	}))
+	defer bad.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		goodHits.Add(1)
+		io.WriteString(w, `{"choices":[{"message":{"content":"served"}}]}`)
+	}))
+	defer good.Close()
+
+	uA := routingUpstream(t, bad, "bad:1", "127.0.0.1:1", "m")
+	uB := routingUpstream(t, good, "good:2", "127.0.0.1:2", "m")
+	snap, _, _ := buildIndex([]*upstream{uA, uB}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	rec := explicitPost(t, g, "m", false)
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "invalid temperature") {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if goodHits.Load() != 0 {
+		t.Fatal("terminal error must not fail over")
+	}
+	if h, ok := g.router.snapshot()[routeKey("127.0.0.1:1", "m")]; ok && h.Failures != 0 {
+		t.Fatalf("terminal error recorded as health failure: %+v", h)
+	}
+}
+
+func TestExplicitExhaustedNamesOptions(t *testing.T) {
+	g, _, _ := testGateway(t)
+	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer busy.Close()
+	uA := routingUpstream(t, busy, "one:1", "127.0.0.1:1", "m")
+	uB := routingUpstream(t, busy, "two:2", "127.0.0.1:2", "m")
+	snap, _, _ := buildIndex([]*upstream{uA, uB}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	rec := explicitPost(t, g, "m", false)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "one:1") || !strings.Contains(rec.Body.String(), "two:2") {
+		t.Fatalf("error should name tried providers: %s", rec.Body.String())
+	}
+}
+
+func TestTransportErrorNotMislabelledAsTimeout(t *testing.T) {
+	g, _, _ := testGateway(t)
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadURL := dead.URL
+	dead.Close()
+	u := &upstream{name: "dead:1", addr: "127.0.0.1:1", url: mustURL(t, deadURL),
+		models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	snap, _, _ := buildIndex([]*upstream{u}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	rec := explicitPost(t, g, "m", false)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "first-token timeout") {
+		t.Fatalf("transport error mislabelled as timeout: %s", rec.Body.String())
+	}
+}
+
+func TestStreamFailoverBeforeFirstToken(t *testing.T) {
+	g, _, _ := testGateway(t)
+
+	// First provider: 200 + an empty-delta heartbeat, then EOF. No content.
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":null}]}\n\n")
+	}))
+	defer dead.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n")
+		io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer good.Close()
+
+	uA := routingUpstream(t, dead, "dead:1", "127.0.0.1:1", "m")
+	uB := routingUpstream(t, good, "good:2", "127.0.0.1:2", "m")
+	snap, _, _ := buildIndex([]*upstream{uA, uB}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	rec := explicitPost(t, g, "m", true)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "\"hi\"") {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestStreamFirstTokenTimeoutFailover(t *testing.T) {
+	g, _, _ := testGateway(t)
+	g.store.setRoutingPolicy(routingPolicy{Enabled: true, FirstTokenTimeoutMS: 200})
+
+	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		io.WriteString(w, ": ping\n\n")
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer hang.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n")
+	}))
+	defer good.Close()
+
+	uA := routingUpstream(t, hang, "hang:1", "127.0.0.1:1", "m")
+	uB := routingUpstream(t, good, "good:2", "127.0.0.1:2", "m")
+	snap, _, _ := buildIndex([]*upstream{uA, uB}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	start := time.Now()
+	rec := explicitPost(t, g, "m", true)
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("failover took %v; first-token timeout not enforced", time.Since(start))
+	}
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "\"hi\"") {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSSEMeaningful(t *testing.T) {
+	cases := []struct {
+		chunk string
+		want  bool
+	}{
+		{": ping\n\n", false},
+		{"data: [DONE]\n\n", false},
+		{"data: {\"choices\":[{\"delta\":{}}]}\n\n", false},
+		{"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n", true},
+		{"data: {\"choices\":[{\"text\":\"hi\"}]}\n\n", true},
+		{"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n", true},
+		{"data: {\"type\":\"response.created\",\"response\":{\"output\":[]}}\n\n", false},
+		{"data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"content\":[{\"text\":\"hi\"}]}]}}\n\n", true},
+	}
+	for _, c := range cases {
+		if got := sseMeaningful([]byte(c.chunk)); got != c.want {
+			t.Errorf("sseMeaningful(%q) = %v, want %v", c.chunk, got, c.want)
+		}
+	}
+}
+
+// Regression: health must travel with its candidate through the sort.
+// With >=5 candidates and shuffled input, comparing via parallel slices
+// indexed by position corrupts the order after the first swap.
+func TestSortCandidatesPermutation(t *testing.T) {
+	g, _, _ := testGateway(t)
+	mk := func(i int, model string) routeCandidate {
+		addr := "127.0.0.1:" + string(rune('a'+i)) + model
+		_ = addr
+		return routeCandidate{Model: model, ProviderIdx: i,
+			Up: &upstream{name: model + ":p", addr: "127.0.0.1:18" + string(rune('0'+i))}}
+	}
+	// Input deliberately reversed/scattered.
+	cands := []routeCandidate{mk(5, "m6"), mk(4, "m5"), mk(3, "m4"), mk(2, "m3"), mk(1, "m2"), mk(0, "m1")}
+	byModel := map[string]routeCandidate{}
+	for _, c := range cands {
+		byModel[c.Model] = c
+	}
+	// m3: proven fast; m1: proven slow; m2: probe-healthy; m4: unproven;
+	// m5: probe-failed; m6: router failure -> cooled.
+	for i := 0; i < 3; i++ {
+		g.router.observeSuccess(byModel["m1"].Up.addr, "m1", 5000)
+		g.router.observeSuccess(byModel["m3"].Up.addr, "m3", 100)
+	}
+	g.store.setProbe("m2", probeRecord{At: time.Now(), OK: true, MS: 9000, Checks: 1})
+	g.store.setProbe("m5", probeRecord{At: time.Now(), Status: 500, Error: "boom"})
+	g.router.observeFailure(byModel["m6"].Up.addr, "m6", 429, "quota", failQuota, 0)
+
+	g.sortCandidates(cands, g.probeMap(), &snapshot{})
+
+	var order []string
+	for _, c := range cands {
+		order = append(order, c.Model)
+	}
+	want := []string{"m3", "m1", "m2", "m4", "m5", "m6"}
+	if strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("order = %v, want %v", order, want)
+	}
+	// Reasons travel with their candidate too.
+	if !strings.Contains(cands[5].Reason, "cooldown") {
+		t.Fatalf("last candidate reason = %q, want cooldown", cands[5].Reason)
+	}
+	if strings.Contains(cands[0].Reason, "cooldown") {
+		t.Fatalf("first candidate carries wrong reason: %q", cands[0].Reason)
+	}
+}
+
+// A buffered (non-stream) response whose body completes after the
+// first-token budget must still succeed: headers are the commit point, the
+// timer must not become a total-duration deadline.
+func TestBufferedSlowBodyNotCancelledByFirstTokenTimer(t *testing.T) {
+	g, _, _ := testGateway(t)
+	g.store.setRoutingPolicy(routingPolicy{Enabled: true, FirstTokenTimeoutMS: 150})
+
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		io.WriteString(w, `{"choices":[{"message":{"content":"hel`)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		time.Sleep(400 * time.Millisecond)
+		io.WriteString(w, `lo"}}]}`)
+	}))
+	defer slow.Close()
+
+	u := routingUpstream(t, slow, "slow:1", "127.0.0.1:1", "m")
+	snap, _, _ := buildIndex([]*upstream{u}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	rec := explicitPost(t, g, "m", false)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "hello") {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCandidateOrderingCooldownAndLatency(t *testing.T) {
+	g, _, _ := testGateway(t)
+	uA := &upstream{name: "a:1", addr: "127.0.0.1:1", models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	uB := &upstream{name: "b:2", addr: "127.0.0.1:2", models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	snap, _, _ := buildIndex([]*upstream{uA, uB}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	// A cools down after a quota failure; B (unproven) should lead.
+	g.router.observeFailure(uA.addr, "m", 429, "quota", failQuota, 0)
+	cands := g.explicitCandidates("m", snap)
+	if cands[0].Up != uB {
+		t.Fatalf("cooled provider still first: %+v", cands[0])
+	}
+	if !strings.Contains(cands[1].Reason, "cooldown") {
+		t.Fatalf("cooled candidate's reason should say so, got %q", cands[1].Reason)
+	}
+	if strings.Contains(cands[0].Reason, "cooldown") {
+		t.Fatalf("reason crossed onto the wrong candidate: %q", cands[0].Reason)
+	}
+
+	// Fresh router: both proven, B much faster -> B leads despite order.
+	g.router = newRouteHealthMap()
+	for i := 0; i < 3; i++ {
+		g.router.observeSuccess(uA.addr, "m", 2000)
+		g.router.observeSuccess(uB.addr, "m", 100)
+	}
+	cands = g.explicitCandidates("m", snap)
+	if cands[0].Up != uB {
+		t.Fatalf("faster provider should lead, got %+v", cands[0])
+	}
+}
+
+func TestRoutingAPI(t *testing.T) {
+	g, bot, _ := testGateway(t)
+	fp := "0123456789abcdef0123456789abcdef"
+	cookies := loginOnce(t, g, bot, fp)
+
+	u := &upstream{name: "a:1", addr: "127.0.0.1:1", models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	snap, _, _ := buildIndex([]*upstream{u}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	if rec := dashReq(g, http.MethodGet, "/dash/api/routing", "", nil, fp); rec.Code != 401 {
+		t.Fatalf("unauth: %d", rec.Code)
+	}
+	rec := dashReq(g, http.MethodGet, "/dash/api/routing", "", cookies, fp)
+	if rec.Code != 200 {
+		t.Fatalf("get: %d %s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Policy struct {
+			Enabled bool `json:"enabled"`
+		} `json:"policy"`
+		Candidates []map[string]any `json:"candidates"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Policy.Enabled || len(got.Candidates) != 1 {
+		t.Fatalf("routing = %+v", got)
+	}
+
+	if rec := dashReq(g, http.MethodPut, "/dash/api/routing", `{"max_attempts":9999}`, cookies, fp); rec.Code != 400 {
+		t.Fatalf("range check: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = dashReq(g, http.MethodPut, "/dash/api/routing", `{"max_attempts":3,"first_token_timeout_ms":5000}`, cookies, fp)
+	if rec.Code != 200 {
+		t.Fatalf("put: %d %s", rec.Code, rec.Body.String())
+	}
+	var put struct {
+		Policy struct {
+			MaxAttempts         int    `json:"max_attempts"`
+			FirstTokenTimeoutMS int64  `json:"first_token_timeout_ms"`
+			Source              string `json:"source"`
+		} `json:"policy"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &put); err != nil {
+		t.Fatal(err)
+	}
+	if put.Policy.MaxAttempts != 3 || put.Policy.FirstTokenTimeoutMS != 5000 || put.Policy.Source != "dashboard" {
+		t.Fatalf("put policy = %+v", put.Policy)
+	}
+	if p := g.effectiveRoutingPolicy(); p.MaxAttempts != 3 {
+		t.Fatalf("effective policy not saved: %+v", p)
+	}
+}

@@ -1,0 +1,55 @@
+#!/sbin/openrc-run
+#
+# /etc/init.d/ofm — Our Free Model standalone gateway (dsh-our-free-model).
+# Runs as the unprivileged dmons user from a git checkout under /opt/ofm.
+# Loopback only: no LAN relay, switchboard reaches it on 127.0.0.1:18900.
+
+name="ofm"
+description="Our Free Model standalone OpenAI-compatible gateway"
+
+SERVICE_USER="dmons"
+APP_DIR="/opt/ofm"
+REPO_DIR="${APP_DIR}/repo"
+DATA_DIR="${APP_DIR}/data"
+LOG_DIR="/var/log/ofm"
+PORT="18900"
+
+SERVICE_HOME="$(awk -F: -v u="$SERVICE_USER" '$1==u{print $6}' /etc/passwd)"
+
+supervisor="supervise-daemon"
+command="/usr/bin/node"
+command_args="${REPO_DIR}/packages/standalone/cli.mjs --port ${PORT} --data-dir ${DATA_DIR}"
+command_user="${SERVICE_USER}:${SERVICE_USER}"
+directory="${REPO_DIR}"
+respawn_delay=5
+respawn_max=0
+output_log="${LOG_DIR}/service.log"
+error_log="${LOG_DIR}/service.log"
+
+export HOME="${SERVICE_HOME}"
+# The OpenCode free lane is fingerprints the TLS/HTTP stack and rejects Node
+# with "Free usage limit reached". Bun is not packaged for Alpine, so the
+# installer drops a pinned binary under /opt/ofm/bin and points this at it.
+export OUR_FREE_MODEL_FREE_TRANSPORT=auto
+export OUR_FREE_MODEL_BUN=/opt/ofm/bin/bun
+
+depend() {
+    need net
+    after firewall
+}
+
+start_pre() {
+    mkdir -p "${LOG_DIR}" "${DATA_DIR}"
+    chown "${SERVICE_USER}:${SERVICE_USER}" "${LOG_DIR}" "${DATA_DIR}"
+    chmod 0750 "${LOG_DIR}"
+    chmod 0700 "${DATA_DIR}"
+
+    if [ ! -f "${REPO_DIR}/packages/standalone/cli.mjs" ]; then
+        eerror "missing ${REPO_DIR}/packages/standalone/cli.mjs"
+        return 1
+    fi
+    if [ ! -d "${REPO_DIR}/node_modules" ]; then
+        eerror "missing ${REPO_DIR}/node_modules (run npm ci in ${REPO_DIR})"
+        return 1
+    fi
+}

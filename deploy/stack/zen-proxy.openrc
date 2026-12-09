@@ -1,0 +1,62 @@
+#!/sbin/openrc-run
+#
+# /etc/init.d/zen-proxy — zen-proxy (12errh/zen-proxy) on the stack host.
+# Bun container serving OpenCode Zen free models on loopback :8788.
+# Wired into switchboard as a zen-gated explicit upstream
+# (-zen-upstream http://127.0.0.1:8788, PROXY_UPSTREAMS spec without a key;
+# ofm-sync-upstream keeps that spec when it rewrites the env file).
+# The image is built off-host (the stack host has no fuse-overlay) and `podman load`ed;
+# there is no auto-updater — rebuild + load + restart by hand (SETUP.md §16).
+
+name="zen-proxy"
+description="zen-proxy: OpenCode Zen free models gateway"
+
+SERVICE_USER="podman"
+APP_DIR="/opt/zen-proxy"
+DATA_DIR="${APP_DIR}/data"
+LOG_DIR="/var/log/zen-proxy"
+IMAGE="localhost/zen-proxy:latest"
+
+SERVICE_HOME="$(awk -F: -v u="$SERVICE_USER" '$1==u{print $6}' /etc/passwd)"
+RUNTIME_DIR="/run/${RC_SVCNAME}"
+
+supervisor="supervise-daemon"
+command="/usr/bin/podman"
+# The bun image runs as uid 1000 (bun); keep-id maps it onto the podman user so
+# /opt/zen-proxy/data (zen-proxy.json) stays writable.
+command_args="run --rm --replace --name ${RC_SVCNAME} --network=host --memory=128m \
+--security-opt no-new-privileges --userns=keep-id:uid=1000,gid=1000 \
+-e HOST=127.0.0.1 -e PORT=8788 -e ZEN_PROXY_CONFIG=/data/zen-proxy.json \
+-v ${DATA_DIR}:/data ${IMAGE}"
+command_user="${SERVICE_USER}:${SERVICE_USER}"
+directory="${SERVICE_HOME}"
+respawn_delay=5
+respawn_max=0
+output_log="${LOG_DIR}/container.log"
+error_log="${LOG_DIR}/container.log"
+
+export HOME="${SERVICE_HOME}"
+export XDG_RUNTIME_DIR="${RUNTIME_DIR}"
+
+depend() {
+    need net
+}
+
+start_pre() {
+    if [ -z "${SERVICE_HOME}" ]; then
+        eerror "user ${SERVICE_USER} does not exist"
+        return 1
+    fi
+
+    mkdir -p "${RUNTIME_DIR}" "${LOG_DIR}" "${DATA_DIR}"
+    chown "${SERVICE_USER}:${SERVICE_USER}" "${RUNTIME_DIR}" "${LOG_DIR}" "${DATA_DIR}"
+    chmod 0700 "${RUNTIME_DIR}"
+    chmod 0750 "${LOG_DIR}"
+    chmod 0750 "${DATA_DIR}"
+
+    if ! su -s /bin/sh "${SERVICE_USER}" -c \
+        "export HOME=${SERVICE_HOME} XDG_RUNTIME_DIR=${RUNTIME_DIR}; podman image exists ${IMAGE}"; then
+        eerror "image ${IMAGE} missing (build off-host and podman load it first)"
+        return 1
+    fi
+}

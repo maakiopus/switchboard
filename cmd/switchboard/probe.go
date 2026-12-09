@@ -1,0 +1,504 @@
+package main
+
+// Functional model probes.
+//
+// A catalog entry can look healthy while the model behind it is broken: the
+// upstream keeps listing it, authentication still passes, and the failure only
+// shows up on a real request. So the proxy sends a minimal chat completion
+// ("hi", a handful of tokens) straight to the provider that serves the model
+// and records what came back.
+//
+// Results are persisted per model id (state.json `probes`) so the dashboard can
+// show "ok 1.2s, 4m ago" or the provider's error without re-spending requests.
+// A failing check hides the model with reason "auto"; two consecutive successes
+// bring it back. A manual hide stays put: the operator's call outranks the sweep.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// probePrompt is deliberately trivial: the point is reachability, not quality.
+const probePrompt = "hi"
+
+// probeConcurrency caps simultaneous checks: providers are local and small.
+const probeConcurrency = 4
+
+// prober runs functional checks and exposes progress to the dashboard.
+type prober struct {
+	g     *gateway
+	mu    sync.Mutex
+	run   bool
+	total int
+	done  int
+	began time.Time
+	last  time.Time
+}
+
+func newProber(g *gateway) *prober { return &prober{g: g} }
+
+// busy reports whether a probe sweep is already running, plus progress.
+func (p *prober) busy() (running bool, done, total int, started, last time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.run, p.done, p.total, p.began, p.last
+}
+
+// start launches checks for the given model ids in the background and reports
+// false when a sweep is already in flight.
+func (p *prober) start(ids []string) bool {
+	p.mu.Lock()
+	if p.run {
+		p.mu.Unlock()
+		return false
+	}
+	if len(ids) == 0 {
+		p.mu.Unlock()
+		return false
+	}
+	p.run, p.total, p.done, p.began = true, len(ids), 0, time.Now()
+	p.mu.Unlock()
+
+	go p.sweep(ids)
+	return true
+}
+
+// sweep probes ids with bounded concurrency and stores each result.
+func (p *prober) sweep(ids []string) {
+	defer func() {
+		p.mu.Lock()
+		p.run = false
+		p.last = time.Now()
+		done, total := p.done, p.total
+		p.mu.Unlock()
+		log.Printf("probe: sweep finished, %d/%d models checked", done, total)
+		if p.g.feed != nil {
+			p.g.feed.publish(probeEvent{Kind: "sweep-end", Done: done, Total: total, At: time.Now().UTC()})
+		}
+		p.g.restorePassingModels()
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), p.g.modelProbeTimeout()*time.Duration(len(ids)+1))
+	defer cancel()
+
+	if p.g.feed != nil {
+		p.g.feed.publish(probeEvent{Kind: "sweep-start", Total: len(ids), At: time.Now().UTC()})
+	}
+
+	recs := make([]probeRecord, len(ids))
+	sem := make(chan struct{}, probeConcurrency)
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Add(1)
+		go func(i int, id string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			rec := p.g.probeModel(ctx, id)
+			recs[i] = rec
+			if p.g.store != nil {
+				p.g.store.setProbe(id, rec)
+			}
+			p.mu.Lock()
+			p.done++
+			done := p.done
+			p.mu.Unlock()
+			if !rec.OK {
+				log.Printf("probe: %s failed: %s", id, rec.Error)
+			}
+			if p.g.feed != nil {
+				ok := rec.OK
+				p.g.feed.publish(probeEvent{
+					Kind: "probe", Model: id, OK: &ok, MS: rec.MS, Status: rec.Status,
+					Error: rec.Error, Done: done, Total: len(ids), At: time.Now().UTC(),
+				})
+			}
+		}(i, id)
+	}
+	wg.Wait()
+
+	// Hide the fresh failures after the sweep so a batch costs one re-index.
+	failed := make([]string, 0, len(ids))
+	for i, rec := range recs {
+		if !rec.OK {
+			failed = append(failed, ids[i])
+		}
+	}
+	p.g.autoHideFailed(failed)
+}
+
+// autoHideFailed hides models whose check just failed, unless the operator hid
+// them manually or they are already auto-hidden.
+func (g *gateway) autoHideFailed(ids []string) {
+	if g.store == nil || len(ids) == 0 {
+		return
+	}
+	hide := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if g.store.hideReason(id) != "" {
+			continue
+		}
+		// A quota/limit answer says the provider account is out of allowance,
+		// not that the model is broken. Retry it, never hide the catalog for it.
+		if rec, ok := g.store.probes()[id]; ok && probeQuota(rec) {
+			continue
+		}
+		hide = append(hide, id)
+	}
+	if len(hide) == 0 {
+		return
+	}
+	g.store.setModelHiddenAuto(hide, true, true)
+	list := auditList(hide)
+	g.audit("models", "hid %d model(s) after a failed check (auto): %s", len(hide), list)
+	log.Printf("probe: auto-hid %d model(s) after failed checks: %s", len(hide), list)
+	g.reindex()
+}
+
+// probeModel sends one minimal completion for id and reports the outcome.
+func (g *gateway) probeModel(ctx context.Context, id string) probeRecord {
+	u := g.probeTarget(id)
+	if u == nil {
+		return probeRecord{At: time.Now().UTC(), Error: "model not served by any provider"}
+	}
+	payload, err := json.Marshal(map[string]any{
+		"model":      id,
+		"messages":   []map[string]string{{"role": "user", "content": probePrompt}},
+		"max_tokens": 16,
+		"stream":     false,
+	})
+	if err != nil {
+		return probeRecord{At: time.Now().UTC(), Error: err.Error()}
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, g.modelProbeTimeout())
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, u.url.String()+"/v1/chat/completions", bytes.NewReader(payload))
+	if err != nil {
+		return probeRecord{At: time.Now().UTC(), Error: err.Error()}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if u.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+u.apiKey)
+	}
+	start := time.Now()
+	// The per-request context carries the probe budget; a shared client with a
+	// shorter Timeout would fail healthy cold models.
+	client := g.fetch
+	if client == nil || client.Timeout > 0 && client.Timeout < g.modelProbeTimeout() {
+		client = probeClient
+	}
+	resp, err := client.Do(req)
+	rec := probeRecord{At: time.Now().UTC().Round(time.Second)}
+	if err != nil {
+		rec.Error = probeErrText(err.Error())
+		return rec
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	rec.MS = time.Since(start).Milliseconds()
+	rec.Status = resp.StatusCode
+
+	switch {
+	case resp.StatusCode < 200 || resp.StatusCode >= 300:
+		rec.Error = probeErrText(fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))))
+	case !looksLikeCompletion(body):
+		rec.Error = "response was not a completion"
+	default:
+		rec.OK = true
+	}
+	return rec
+}
+
+// modelProbeTimeout is the configured per-model check budget with a safe floor.
+func (g *gateway) modelProbeTimeout() time.Duration {
+	if g.cfg.modelProbeTimeout > 0 {
+		return g.cfg.modelProbeTimeout
+	}
+	return 45 * time.Second
+}
+
+// restorePassingModels brings back models hidden only because a probe failed.
+// Two consecutive successes are required; a manual hide is never touched.
+func (g *gateway) restorePassingModels() {
+	if g.store == nil {
+		return
+	}
+	probes := g.store.probes()
+	var back []string
+	for id, rec := range probes {
+		if !g.store.autoHidden(id) {
+			continue
+		}
+		// Two passing checks is the rule for a real failure. A quota answer is
+		// not a failure at all, so it restores on the next sweep.
+		if rec.OK && rec.Streak >= 2 || probeQuota(rec) {
+			back = append(back, id)
+		}
+	}
+	if len(back) == 0 {
+		return
+	}
+	sort.Strings(back)
+	g.store.setModelHidden(back, false)
+	g.audit("models", "unhid %d model(s) after two passing checks: %s", len(back), auditList(back))
+	g.reindex()
+}
+
+// probeQuota reports a provider-account limit rather than a broken model: the
+// request was rejected because the allowance ran out, the model never answered
+// badly. Those are retried aggressively and never auto-hidden.
+func probeQuota(rec probeRecord) bool {
+	switch rec.Status {
+	case 402, 429:
+		return true
+	}
+	msg := strings.ToLower(rec.Error)
+	for _, tok := range []string{"quota", "rate limit", "rate-limit", "usage limit", "insufficient", "credit"} {
+		if strings.Contains(msg, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+// auditList joins model ids for one terse audit line.
+func auditList(ids []string) string {
+	list := strings.Join(ids, ", ")
+	if len(list) > 180 {
+		list = list[:177] + "..."
+	}
+	return list
+}
+
+// probeClient has no global timeout: probeModel bounds each check with its own
+// context so a slow-but-healthy model is not recorded as failed.
+var probeClient = &http.Client{}
+
+// probeTarget picks the provider that answers this model id, falling back to
+// any provider that lists it (a hidden model is still probeable).
+func (g *gateway) probeTarget(id string) *upstream {
+	snap := g.snap.Load()
+	if u := snap.models[id]; u != nil {
+		return u
+	}
+	for _, u := range snap.all {
+		for _, m := range u.models {
+			if m == id {
+				return u
+			}
+		}
+	}
+	return nil
+}
+
+// looksLikeCompletion accepts the shapes local gateways actually return.
+func looksLikeCompletion(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	var doc map[string]any
+	if json.Unmarshal(body, &doc) != nil {
+		return false
+	}
+	if e, ok := doc["error"]; ok && e != nil {
+		return false
+	}
+	_, hasChoices := doc["choices"]
+	_, hasOutput := doc["output"]
+	return hasChoices || hasOutput
+}
+
+// probeErrText keeps provider errors readable in the ledger cell and tooltip:
+// gateways usually answer `{"error":{"message":"..."}}`, so the message is
+// lifted out instead of showing raw JSON.
+func probeErrText(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
+	if i := strings.Index(s, ": "); strings.HasPrefix(s, "HTTP ") && i > 0 {
+		if msg := jsonErrMessage(s[i+2:]); msg != "" {
+			s = s[:i] + ": " + msg
+		}
+	}
+	if len(s) > 160 {
+		s = s[:157] + "..."
+	}
+	return s
+}
+
+// jsonErrMessage pulls a human sentence out of an error body.
+func jsonErrMessage(body string) string {
+	var doc struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal([]byte(body), &doc) != nil {
+		return ""
+	}
+	if doc.Error.Message != "" {
+		return doc.Error.Message
+	}
+	return doc.Message
+}
+
+// probeAllIDs lists served models in catalog order for a sweep.
+// probeAllIDs is the "check everything" list. It honours the same provider
+// opt-out as the scheduler: a provider that disabled scheduled checks (an
+// account-gated upstream, for example) must not be hit by a bulk sweep either.
+// An explicit model list still overrides this — that is a deliberate action.
+func (g *gateway) probeAllIDs() []string {
+	snap := g.snap.Load()
+	out := make([]string, 0, len(snap.list))
+	for _, id := range snap.list {
+		if g.probeSkipped(id) {
+			continue
+		}
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// providerProbeIDs lists one provider's models for a manual provider check.
+// It intentionally bypasses the scheduled-checks opt-out (that is the point
+// of the override button) but still skips manually hidden models; auto-hidden
+// models stay in, since a passing check is how they earn a restore.
+func (g *gateway) providerProbeIDs(addr string) []string {
+	snap := g.snap.Load()
+	if snap == nil {
+		return nil
+	}
+	var out []string
+	for _, u := range snap.all {
+		if u.addr != addr {
+			continue
+		}
+		for _, id := range u.models {
+			if g.store != nil && g.store.hideReason(id) == hideManual {
+				continue
+			}
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// probeScheduledIDs lists what a scheduled sweep may check: served models plus
+// auto-hidden ones, which must keep passing to earn a restore. Manual hides are
+// left alone, and a model whose serving provider opted out of scheduled checks
+// is skipped — the operator can still probe it by hand.
+func (g *gateway) probeScheduledIDs() []string {
+	snap := g.snap.Load()
+	seen := make(map[string]bool, len(snap.list))
+	out := make([]string, 0, len(snap.list))
+	for _, id := range snap.list {
+		if g.probeSkipped(id) {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if g.store != nil {
+		for _, u := range snap.all {
+			for _, id := range u.models {
+				if seen[id] || !g.store.autoHidden(id) || g.probeSkipped(id) {
+					continue
+				}
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// probeSkipped reports whether the provider that would answer this model opted
+// out of scheduled probing.
+func (g *gateway) probeSkipped(id string) bool {
+	if g.store == nil {
+		return false
+	}
+	u := g.probeTarget(id)
+	if u == nil {
+		return false
+	}
+	return g.store.probeDisabled(u.addr)
+}
+
+// probeDue reports whether a model is due for a check. A model never probed is
+// due at once; a failed or auto-hidden one uses the retry interval when that is
+// enabled. A zero interval means the model is not scheduled.
+func probeDue(rec probeRecord, have, autoHidden bool, now time.Time, interval, retry time.Duration) bool {
+	if !have || rec.At.IsZero() {
+		return true
+	}
+	every := interval
+	if retry > 0 && (autoHidden || !rec.OK) {
+		every = retry
+	}
+	if every <= 0 {
+		return false
+	}
+	return now.Sub(rec.At) >= every
+}
+
+// dueProbeIDs selects the scheduled models whose last check is old enough.
+func (g *gateway) dueProbeIDs(interval, retry time.Duration, now time.Time) []string {
+	ids := g.probeScheduledIDs()
+	probes := map[string]probeRecord{}
+	if g.store != nil {
+		probes = g.store.probes()
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		rec, have := probes[id]
+		auto := g.store != nil && g.store.autoHidden(id)
+		if probeDue(rec, have, auto, now, interval, retry) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// probeTick is how often the scheduler re-evaluates due times.
+const probeTick = time.Minute
+
+// loop runs the adaptive schedule: a minute tick selects the models whose last
+// check is older than their interval. A zero model interval disables scheduled
+// checks; a zero retry interval leaves failed models on the normal cadence.
+func (p *prober) loop(interval, retry time.Duration) {
+	if interval <= 0 {
+		log.Printf("probe: scheduled checks disabled (-model-probe-interval 0)")
+		return
+	}
+	if retry > 0 {
+		log.Printf("probe: checking served models every %s, failed or auto-hidden every %s", interval, retry)
+	} else {
+		log.Printf("probe: checking served models every %s (retries disabled)", interval)
+	}
+	p.sweepDue(interval, retry)
+	t := time.NewTicker(probeTick)
+	defer t.Stop()
+	for range t.C {
+		p.sweepDue(interval, retry)
+	}
+}
+
+// sweepDue starts a sweep of the models that are due, if none is running.
+func (p *prober) sweepDue(interval, retry time.Duration) {
+	ids := p.g.dueProbeIDs(interval, retry, time.Now())
+	if len(ids) == 0 || !p.start(ids) {
+		return
+	}
+}

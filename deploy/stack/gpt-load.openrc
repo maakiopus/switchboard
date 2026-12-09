@@ -1,0 +1,46 @@
+#!/sbin/openrc-run
+# gpt-load — Gemini AI Studio key pool and OpenAI-compatible gateway.
+name="gpt-load"
+description="GPT-Load: multi-key Gemini (AI Studio) pool, OpenAI-compatible API"
+
+SERVICE_USER="podman"
+APP_DIR="/opt/gpt-load"
+DATA_DIR="${APP_DIR}/data"
+RUNTIME_DIR="/run/${RC_SVCNAME}"
+LOG_DIR="/var/log/gpt-load"
+IMAGE="ghcr.io/tbphp/gpt-load:2.0.0-rc.67"
+PORT="18902"
+
+supervisor="supervise-daemon"
+command="/usr/bin/podman"
+command_args="run --rm --replace --name ${RC_SVCNAME} --memory=256m -p 127.0.0.1:${PORT}:${PORT} --userns=keep-id:uid=10001,gid=10001 -v ${DATA_DIR}:/app/data --env-file ${APP_DIR}/env ${IMAGE}"
+command_user="${SERVICE_USER}:${SERVICE_USER}"
+command_background="false"
+respawn_delay=5
+respawn_max=0
+respawn_period=1800
+output_log="${LOG_DIR}/container.log"
+error_log="${LOG_DIR}/container.log"
+export HOME="$(awk -F: -v u="$SERVICE_USER" '$1==u{print $6}' /etc/passwd)"
+export XDG_RUNTIME_DIR="${RUNTIME_DIR}"
+
+depend() { need net; }
+
+start_pre() {
+    mkdir -p "${RUNTIME_DIR}" "${LOG_DIR}" "${DATA_DIR}"
+    chown "${SERVICE_USER}:${SERVICE_USER}" "${RUNTIME_DIR}" "${LOG_DIR}" "${DATA_DIR}"
+    chmod 0700 "${RUNTIME_DIR}"
+    chmod 0750 "${LOG_DIR}"
+    chmod 0750 "${DATA_DIR}"
+    if [ ! -s "${APP_DIR}/env" ]; then
+        eerror "${APP_DIR}/env missing"
+        return 1
+    fi
+    if ! su -s /bin/sh "${SERVICE_USER}" -c \
+        "export HOME=${HOME} XDG_RUNTIME_DIR=${RUNTIME_DIR}; podman image exists ${IMAGE}"; then
+        ebegin "Pulling ${IMAGE}"
+        su -s /bin/sh "${SERVICE_USER}" -c \
+            "export HOME=${HOME} XDG_RUNTIME_DIR=${RUNTIME_DIR}; podman pull ${IMAGE}" >/dev/null
+        eend $? || return 1
+    fi
+}

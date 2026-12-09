@@ -1,0 +1,51 @@
+#!/sbin/openrc-run
+#
+# /etc/init.d/switchboard
+# Runs the container as an unprivileged podman user.
+# Edit the four variables below to match the host layout.
+
+name="switchboard"
+description="OpenAI-compatible LLM proxy"
+
+SERVICE_USER="podman"                      # owns podman storage and /opt/switchboard
+APP_DIR="/opt/switchboard"                    # source, env file, data dir
+LOG_DIR="/var/log/switchboard"
+DATA_DIR="${APP_DIR}/data"              # persistent caches (Artificial Analysis dataset)
+IMAGE="localhost/switchboard:latest"
+
+SERVICE_HOME="$(awk -F: -v u="$SERVICE_USER" '$1==u{print $6}' /etc/passwd)"
+RUNTIME_DIR="/run/${RC_SVCNAME}"
+
+supervisor="supervise-daemon"
+command="/usr/bin/podman"
+command_args="run --rm --replace --name ${RC_SVCNAME} --network=host --memory=192m --env-file ${APP_DIR}/env -v ${DATA_DIR}:/app/data -v ${LOG_DIR}:${LOG_DIR} ${IMAGE} -zen-upstream http://127.0.0.1:8788"
+command_user="${SERVICE_USER}:${SERVICE_USER}"
+directory="${SERVICE_HOME}"
+respawn_delay=5
+respawn_max=0
+output_log="${LOG_DIR}/container.log"
+error_log="${LOG_DIR}/container.log"
+
+export HOME="${SERVICE_HOME}"
+export XDG_RUNTIME_DIR="${RUNTIME_DIR}"
+
+depend() {
+    need net
+    after firewall
+}
+
+start_pre() {
+    if [ -z "${SERVICE_HOME}" ]; then
+        eerror "user ${SERVICE_USER} does not exist"
+        return 1
+    fi
+
+    mkdir -p "${RUNTIME_DIR}" "${LOG_DIR}" "${DATA_DIR}"
+    chown "${SERVICE_USER}:${SERVICE_USER}" "${RUNTIME_DIR}" "${LOG_DIR}" "${DATA_DIR}"
+    chmod 0700 "${RUNTIME_DIR}"
+    chmod 0750 "${LOG_DIR}"
+
+    if [ ! -s "${APP_DIR}/env" ]; then
+        ewarn "${APP_DIR}/env missing or empty; running without PROXY_SECRET"
+    fi
+}

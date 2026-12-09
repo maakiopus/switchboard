@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-09T00:00:00Z",
+  "title": "Design System: switchboard dashboard",
+  "extensions": {
+    "colorMeta": {
+      "bg": { "role": "neutral", "displayName": "Ground", "canonical": "#161616", "tonalRamp": ["#0c0c0c", "#161616", "#1e1e1e", "#2a2a2a", "#333333", "#3d3d3d", "#4a4a4a", "#5c5c5c"] },
+      "surface": { "role": "neutral", "displayName": "Surface", "canonical": "#1e1e1e", "tonalRamp": ["#101010", "#1e1e1e", "#2a2a2a", "#333333", "#3d3d3d", "#4a4a4a", "#5c5c5c", "#737373"] },
+      "accent": { "role": "primary", "displayName": "Shell Blue", "canonical": "#2563eb", "tonalRamp": ["#0b1e4b", "#12307a", "#1d4ed8", "#2563eb", "#3b82f6", "#6aa5ff", "#9dbfff", "#d6e4ff"] },
+      "success": { "role": "state", "displayName": "Success Green", "canonical": "#22c55e", "tonalRamp": ["#052e16", "#14532d", "#16a34a", "#22c55e", "#4ade80", "#86efac", "#bbf7d0", "#dcfce7"] },
+      "warning": { "role": "state", "displayName": "Warning Amber", "canonical": "#fbbf24", "tonalRamp": ["#451a03", "#92400e", "#d97706", "#fbbf24", "#fcd34d", "#fde68a", "#fef3c7", "#fffbeb"] },
+      "danger": { "role": "state", "displayName": "Danger Coral", "canonical": "#f97373", "tonalRamp": ["#450a0a", "#991b1b", "#dc2626", "#f97373", "#fca5a5", "#fecaca", "#fee2e2", "#fef2f2"] }
+    },
+    "shadows": [
+      { "name": "control", "value": "0 0 0 1px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.1), inset 0 0 0 1px rgba(255,255,255,.06)", "purpose": "Buttons and inputs at rest." },
+      { "name": "pop", "value": "0 0 0 1px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.15), inset 0 0 0 1px rgba(255,255,255,.06), 0 16px 36px -8px rgba(0,0,0,.6)", "purpose": "Modals, toasts, probe feed, tooltips." }
+    ],
+    "motion": [
+      { "name": "enter", "value": "cubic-bezier(.2,.7,.2,1) .18s", "purpose": "Route entry fade/rise; disabled under reduced motion." },
+      { "name": "pulse", "value": "ease-in-out 1.4s infinite", "purpose": "Approval waiting and live probe dot only." }
+    ],
+    "breakpoints": [
+      { "name": "drawer", "value": "900px" },
+      { "name": "stacked-tables", "value": "700px" },
+      { "name": "spec-columns", "value": "1100px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one solid accent action on a screen.",
+      "html": "<button class=\"ds-btn-primary\">Save policy</button>",
+      "css": ".ds-btn-primary{background:#2563eb;color:#f9fbff;border:1px solid transparent;border-radius:6px;height:32px;padding:0 12px;font:500 12.5px system-ui;cursor:pointer;box-shadow:0 2px 4px rgba(0,0,0,.24),0 0 0 1px #1d4ed8,inset 0 1px 0 rgba(255,255,255,.2)} .ds-btn-primary:hover{background:#3b82f6} .ds-btn-primary:focus-visible{outline:2px solid #9a9a9a;outline-offset:2px}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Default control surface for everyday actions.",
+      "html": "<button class=\"ds-btn-secondary\">Refresh</button>",
+      "css": ".ds-btn-secondary{background:#1e1e1e;color:#f9fbff;border:1px solid #393939;border-radius:6px;height:32px;padding:0 12px;font:500 12.5px system-ui;cursor:pointer;box-shadow:0 0 0 1px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.1)} .ds-btn-secondary:hover{background:#2a2a2a} .ds-btn-secondary:focus-visible{outline:2px solid #9a9a9a;outline-offset:2px}"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Surface field with ring focus.",
+      "html": "<input class=\"ds-input\" placeholder=\"filter model, provider or state\" />",
+      "css": ".ds-input{background:#1e1e1e;color:#f9fbff;border:1px solid #393939;border-radius:6px;height:34px;padding:0 10px;font:400 13px system-ui;box-shadow:0 0 0 1px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.1)} .ds-input:focus{outline:none;border-color:#9a9a9a;box-shadow:0 0 0 2px rgba(154,154,154,.3)} .ds-input::placeholder{color:#8b8b8b}"
+    },
+    {
+      "name": "Sidebar Nav Item",
+      "kind": "nav",
+      "refersTo": "spine-nav-item-active",
+      "description": "Active section in the resizable sidebar.",
+      "html": "<a class=\"ds-nav-item\" href=\"#routing\">Routing</a>",
+      "css": ".ds-nav-item{display:flex;align-items:center;height:32px;padding:0 10px;border-radius:6px;background:#2a2a2a;color:#f9fbff;font:600 13px system-ui;text-decoration:none} .ds-nav-item:hover{background:#333333} .ds-nav-item:focus-visible{outline:2px solid #9a9a9a;outline-offset:2px}"
+    },
+    {
+      "name": "Status Strip",
+      "kind": "custom",
+      "refersTo": "spine-nav-item",
+      "description": "Last live outcomes per routing candidate, oldest first.",
+      "html": "<span class=\"ds-strip\" aria-label=\"recent live outcomes\"><i class=\"ds-bar ok\"></i><i class=\"ds-bar ok\"></i><i class=\"ds-bar bad\"></i><i class=\"ds-bar ok\"></i></span>",
+      "css": ".ds-strip{display:inline-flex;gap:2px;align-items:stretch;height:14px;max-width:150px} .ds-bar{flex:0 0 3px;border-radius:1px} .ds-bar.ok{background:rgba(34,197,94,.8)} .ds-bar.bad{background:#ef4444}"
+    },
+    {
+      "name": "Table Container",
+      "kind": "card",
+      "refersTo": "button-secondary",
+      "description": "Bordered surface container every data table sits in.",
+      "html": "<div class=\"ds-table-card\"><table><thead><tr><th>Model</th><th>State</th></tr></thead><tbody><tr><td>alpha-1</td><td>healthy</td></tr></tbody></table></div>",
+      "css": ".ds-table-card{border:1px solid #232323;border-radius:10px;background:#1e1e1e;overflow-x:auto;font:400 12.5px system-ui;color:#f9fbff} .ds-table-card table{width:100%;border-collapse:collapse} .ds-table-card th{text-align:left;font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:#8b8b8b;padding:8px 12px;border-bottom:1px solid #393939} .ds-table-card td{padding:8px 12px;border-bottom:1px solid #232323} .ds-table-card tr:last-child td{border-bottom:0} .ds-table-card tbody tr:hover td{background:rgba(255,255,255,.045)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "One dark operating surface",
+    "overview": "The dashboard is a single-operator control surface for one running proxy: a resizable sidebar, a header that states overall health in one pill, and scrolling content where every upstream, token, model, route candidate, and device is a row with an identifier, a spec line, and a state. It is built from ObsidianUI's Dashboard Shell, Status Bars, and confirm-dialog patterns ported to vanilla CSS/JS — the page still ships as one Go string with inline CSS/JS, no build step, no external assets.",
+    "keyCharacteristics": [
+      "One dark surface: #161616 ground, #1e1e1e controls, hairline borders, no second theme.",
+      "Premade-component discipline: shell, buttons, inputs, switches, menus, modals, toasts, and status strips share one vocabulary on every screen.",
+      "State always pairs a coloured dot with its word; numbers are tabular.",
+      "The Routing page explains candidate order (\"why this order\") from learned health, never from invented history."
+    ],
+    "rules": [
+      { "name": "The Dot-And-Word Rule", "body": "State colour never appears alone: every mark is a dot plus its word, so tables read without colour. The header status pill follows the same rule.", "section": "colors" }
+    ],
+    "dos": [
+      "Do pair every state colour with its word (dot + label, pill + text).",
+      "Do keep tables as tables: bordered container, ruled rows, tabular numerals, right-aligned counts, fixed grids where groups repeat.",
+      "Do port new ObsidianUI patterns as vanilla CSS/JS components in the one page string — no framework, no external assets, CSP stays inline-only.",
+      "Do show routing reasons from learned evidence (health, latency, success rate, cooldown, score) in the \"why this order\" column.",
+      "Do keep motion to state feedback (180ms entry, pulses) and disable it all under reduced motion."
+    ],
+    "donts": [
+      "Don't add a light theme, second accent, gradient text, or glass panels; frosted blur belongs only to the modal scrim.",
+      "Don't use a thick coloured side stripe on callouts, nav, or cards.",
+      "Don't put a kicker or eyebrow above a heading; the heading carries itself.",
+      "Don't invent history: status strips and counters show observed outcomes this run only, and the UI must never imply a change it did not make.",
+      "Don't turn the dashboard into a terminal costume or a marketing page; no fake prompts, no hero metrics, no decorative illustration."
+    ]
+  }
+}
