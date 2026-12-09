@@ -220,10 +220,14 @@ accent.
   Log out pinned at the base; active item is a filled rounded row. The resize
   handle is a `separator` with arrow-key support.
 - **Brand mark** — a dark power strip with three outlets, cord and plug; the
-  master-switch LED is a green blossom knot (source `assets/logo.svg`,
-  mirrored into `cmd/switchboard/assets/` and embedded for `/dash/favicon.svg`;
-  the login card and sidebar brand render it as an `<img>`). One-line tile in
-  the shell palette (`#161616`/`#1e1e1e`/`#393939`, LED `#22c55e`).
+  master-switch LED is a green blossom knot. Display master is the repo-root
+  `assets/logo.svg` (+ rendered `logo.png`); the login card and sidebar brand
+  render `favicon.svg` as an `<img>`. Palette: `#161616`/`#1e1e1e`/`#393939`,
+  LED `#22c55e`. `assets/favicon.svg` is the small-size variant — bolder
+  strokes, near-full-bleed strip, no tile border — mirrored into
+  `cmd/switchboard/assets/` with its derived `favicon.ico`/
+  `apple-touch-icon.png` and embedded by the binary, served at
+  `/dash/favicon.svg` so the subject stays legible at 16px.
 - **Header status pill** — dot + word summarising visible providers, derived
   from the overview payload on entry and refreshed whenever Overview renders.
 - **Buttons** — 32px (28px small), 6px radius, sentence case. Primary is solid

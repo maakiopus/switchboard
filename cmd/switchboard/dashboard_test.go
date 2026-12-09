@@ -1126,14 +1126,17 @@ func TestModelsPayloadCarriesProbeOptOut(t *testing.T) {
 // the page links it as its favicon. Each extension gets its real bytes/type.
 func TestDashFavicon(t *testing.T) {
 	g, _, _ := testGateway(t)
+	// The served bytes must be exactly the embedded small-size variant (not
+	// the display logo): the #4a4a4a strokes exist only in favicon.svg.
 	cases := []struct {
 		path string
 		ct   string
-		ok   func([]byte) bool
+		want []byte
+		mark string
 	}{
-		{"/dash/favicon.svg", "image/svg+xml", func(b []byte) bool { return strings.Contains(string(b), "<svg") }},
-		{"/dash/favicon.ico", "image/x-icon", func(b []byte) bool { return len(b) > 100 && b[0] == 0 && b[1] == 0 && b[2] == 1 && b[3] == 0 }},
-		{"/dash/apple-touch-icon.png", "image/png", func(b []byte) bool { return len(b) > 8 && string(b[:4]) == "\x89PNG" }},
+		{"/dash/favicon.svg", "image/svg+xml", dashFaviconSVG, "#4a4a4a"},
+		{"/dash/favicon.ico", "image/x-icon", dashFaviconICO, ""},
+		{"/dash/apple-touch-icon.png", "image/png", dashAppleTouchIcon, ""},
 	}
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
@@ -1144,8 +1147,11 @@ func TestDashFavicon(t *testing.T) {
 		if ct := rec.Header().Get("Content-Type"); ct != tc.ct {
 			t.Fatalf("%s content-type = %q, want %q", tc.path, ct, tc.ct)
 		}
-		if !tc.ok(rec.Body.Bytes()) {
-			t.Fatalf("%s body does not match its type", tc.path)
+		if string(rec.Body.Bytes()) != string(tc.want) {
+			t.Fatalf("%s body != embedded variant bytes", tc.path)
+		}
+		if tc.mark != "" && !strings.Contains(rec.Body.String(), tc.mark) {
+			t.Fatalf("%s body missing variant marker %q (serving display logo?)", tc.path, tc.mark)
 		}
 	}
 	if !strings.Contains(dashPageHTML, `rel="icon" type="image/svg+xml" href="favicon.svg"`) {

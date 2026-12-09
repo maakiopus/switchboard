@@ -28,13 +28,13 @@ import (
 
 const dashPrefix = "/dash"
 
-// dashLogoSVG is the brand mark (assets/logo.svg in cmd/switchboard/assets,
-// mirrored at the repo root assets/): a power strip whose master-switch LED
-// is a blossom knot. Served unauthenticated at /dash/favicon.svg so the
-// login page can use it too.
+// Favicon assets (mirrored at the repo root assets/): a power strip whose
+// master-switch LED is a blossom knot. favicon.svg is the small-size variant
+// (bolder, near full-bleed) and serves /dash/favicon.svg unauthenticated so
+// the login page can use it too; logo.svg is the display-size master.
 //
-//go:embed assets/logo.svg
-var dashLogoSVG []byte
+//go:embed assets/favicon.svg
+var dashFaviconSVG []byte
 
 //go:embed assets/favicon.ico
 var dashFaviconICO []byte
@@ -115,7 +115,7 @@ func (g *gateway) handleDash(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case dashPrefix + "/favicon.svg":
-		serveDashAsset(w, "image/svg+xml", dashLogoSVG)
+		serveDashAsset(w, "image/svg+xml", dashFaviconSVG)
 		return
 	case dashPrefix + "/favicon.ico":
 		serveDashAsset(w, "image/x-icon", dashFaviconICO)
