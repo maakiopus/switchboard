@@ -201,9 +201,10 @@ itself is NOT persisted — it is probed on start and every 5 min.
 - Mount path: `MOUNT` is derived from `location.pathname`, so the same HTML
   works at `/dash` and `/llm/dash`.
 - Wide tables stack under 700px; tables that repeat per group use fixed column
-  grids; the Providers page is a card grid (auto-fit columns, one column on
-  phones) instead of a table; the spine is sticky with its own scrolling nav
-  and a resizable width (`--sbw`, persisted); the tooltip is a fixed
+  grids; the Providers page is single-column provider rows (secondary label/
+  dashboard-port options behind a per-row gear) instead of a table; the spine
+  is sticky with its own scrolling nav and a resizable width (`--sbw`,
+  persisted); the tooltip is a fixed
   layer (`#tip`), never a clipped pseudo-element.
 - Updates should patch in place (`paintProbes`, `paintBoards`) rather than
   re-render the route.

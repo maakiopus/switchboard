@@ -246,14 +246,15 @@ accent.
   separators, hover fill, right-aligned numeric columns. Catno namespaces are
   unchanged: `U` upstreams, `P` providers, `C` catalog models, `T` tokens,
   `M` matched aliases, `N` unmatched, `B` devices, `A` auto routes.
-- **Provider cards** — the Providers screen is a responsive card grid
-  (auto-fit columns, one column on phones): identity + state dot on top, a
-  stats strip (models, dashboard port, link), visibility/checks switches,
-  and a footer with merge-order arrows plus Probe/Dashboard actions. The
-  dashboard-port override sits behind a gear icon beside Dashboard
-  (highlighted when an override is set; the stats strip always shows the
-  resolved port). Card order *is* merge order; hidden providers dim.
-  Save persists order, visibility, checks, and ports together.
+- **Provider rows** — the Providers screen is one row per provider:
+  merge-order arrows, identity (label/name + addr·origin), a compact meta
+  line (models · optional dash port · link), state mark, then the everyday
+  controls right-aligned (visibility/checks switches, Probe, Dashboard).
+  Label and dashboard-port override sit behind a gear icon beside Dashboard
+  (highlighted when either is set) and expand as a full-width panel under
+  the row, so the row itself carries no secondary clutter. Row order *is*
+  merge order; hidden providers dim. Save persists order, visibility,
+  checks, labels, and ports together.
 - **Board rows** — Rankings boards carry a State column (health dot + word +
   EWMA latency, same vocabulary as Routing candidates) and labelled
   dropdowns in the board header (`Board` grouped by AA index / Benchmark /

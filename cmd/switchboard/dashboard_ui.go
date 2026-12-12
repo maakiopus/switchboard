@@ -189,7 +189,6 @@ dl.spec dd{margin:0; font-weight:600; font-size:12.5px; text-align:right; overfl
 dl.spec dd.mono{font-weight:400}
 
 /* provider order buttons + switches */
-.order-btns{display:inline-flex; gap:4px}
 .icon-btn{width:26px; height:26px; display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--border-strong); border-radius:6px; background:var(--surface); cursor:pointer; padding:0; box-shadow:var(--shadow-control)}
 .icon-btn:hover{border-color:var(--ring); background:var(--fill)}
 .icon-btn:disabled{opacity:.35; cursor:not-allowed}
@@ -406,26 +405,23 @@ table.tbl.route-tbl th,table.tbl.route-tbl td{overflow:hidden}
 .rt-note{margin-top:10px}
 .rt-filter{width:230px}
 @media (max-width:700px){.rt-filter{width:100%; flex:1 1 100%}.rt-policy .inp{width:100%}}
-/* provider cards */
-.prov-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(330px,1fr)); gap:14px}
-@media (max-width:700px){.prov-grid{grid-template-columns:1fr}}
-.prov-card{border:1px solid var(--border-strong); border-radius:12px; background:var(--surface); box-shadow:var(--shadow-control); padding:14px 16px; display:flex; flex-direction:column; gap:12px; min-width:0}
-.prov-card.is-hidden{opacity:.62}
-.prov-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px}
-.prov-head .mark{flex:none; padding-top:3px}
-.prov-name{font-size:15px}
-dl.prov-stats{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:0; padding:10px 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border)}
-dl.prov-stats div{display:flex; flex-direction:column; gap:2px; min-width:0}
-dl.prov-stats dt{color:var(--muted); font-size:10.5px; text-transform:uppercase; letter-spacing:.07em}
-dl.prov-stats dd{margin:0; font-weight:600; font-size:13px; overflow-wrap:anywhere}
+/* provider rows: one row per provider, secondary options behind the gear */
+.prov-rows{display:flex; flex-direction:column; gap:10px}
+.prov-row{border:1px solid var(--border-strong); border-radius:12px; background:var(--surface); box-shadow:var(--shadow-control); padding:10px 14px; display:flex; align-items:center; gap:14px; flex-wrap:wrap; min-width:0}
+.prov-row.is-hidden{opacity:.62}
+.prov-order{display:flex; flex-direction:column; gap:3px; flex:none}
+.prov-order .icon-btn{width:26px; height:26px}
+.prov-id{flex:0 1 250px; min-width:170px}
+.prov-name{font-size:14px}
+.prov-meta{display:flex; align-items:center; gap:7px; color:var(--muted); font-size:11.5px; flex:none; white-space:nowrap}
+.prov-meta .dotsep{opacity:.5}
+.prov-controls{margin-left:auto; display:flex; align-items:center; gap:14px; flex-wrap:wrap}
 .prov-port{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
 .prov-label{width:190px; height:26px; padding:0 8px}
-.prov-port-panel{border-top:1px solid var(--border); padding-top:10px}
+.prov-panel{flex-basis:100%; border-top:1px solid var(--border); padding-top:10px; display:flex; flex-direction:column; gap:8px}
 .prov-gear{width:28px; padding:0}
 .prov-gear.is-set{color:var(--accent-hover)}
-.prov-foot{display:flex; flex-direction:column; gap:10px}
-.prov-switches{display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center}
-.prov-actions{display:flex; justify-content:space-between; align-items:center; gap:8px; border-top:1px solid var(--border); padding-top:10px; flex-wrap:wrap}
+@media (max-width:700px){.prov-id{flex-basis:100%}.prov-controls{margin-left:0}}
 
 /* provider dashboard embed */
 .dash-port{width:96px; height:26px; padding:0 8px; display:inline-block; vertical-align:middle}
@@ -1523,26 +1519,27 @@ function mountProviders(providers){
     var down = el("button", {type:"button", class:"icon-btn", "aria-label":"Move " + p.name + " down", onclick:function(){ move(i, 1); }}, svgIcon("down", 12));
     if (i === 0) up.disabled = true;
     if (i === draft.length - 1) down.disabled = true;
-    return el("div", {class:"order-btns"}, up, down);
+    return el("div", {class:"prov-order"}, up, down);
   }
   function paint(){
-    // One card per provider: identity + state on top, a stats strip in the
-    // middle, then the switches/port field and the actions. The grid is
-    // responsive (auto-fit columns, single column on phones), so the same
-    // layout serves every viewport and the controls this screen exists for
-    // never push off-canvas. Order is card position: arrows swap drafts and
-    // repaint; Save persists order/visibility/checks/ports together.
+    // One row per provider: merge-order arrows, identity (label/name +
+    // addr/origin), a compact meta line, state, then the everyday controls
+    // (visibility/checks switches, Probe, Dashboard) right-aligned. Label
+    // and dashboard-port override live behind the gear, expanded as a
+    // full-width panel under the row — present in one click, invisible
+    // otherwise. Order is row position: arrows swap drafts and repaint;
+    // Save persists order/visibility/checks/labels/ports together.
     if (!draft.length) {
       body.replaceChildren(el("div", {class:"empty"}, "No providers."));
       return;
     }
-    var grid = el("div", {class:"prov-grid"});
+    var rows = el("div", {class:"prov-rows"});
     draft.forEach(function (p, i) {
       var state = p.hidden ? statusMark("idle", "hidden")
         : statusMark(p.up ? "up" : "down", p.up ? "serving" : "down");
       var sub = fmtString(p.addr) === fmtString(p.name)
         ? originWord(p) : fmtString(p.addr) + " · " + originWord(p);
-      var portPanel = el("div", {class:"prov-port-panel", hidden:true});
+      var portPanel = el("div", {class:"prov-panel", hidden:true});
       var gear = gearBtn(p, portPanel);
       portPanel.appendChild(el("div", {class:"prov-port"},
         el("span", {class:"small muted"}, "Label"),
@@ -1551,27 +1548,26 @@ function mountProviders(providers){
       portPanel.appendChild(el("div", {class:"prov-port"},
         el("span", {class:"small muted"}, "Dashboard port override"),
         dashPortInput(p, i, gear),
-        el("span", {class:"small muted"}, "blank = API port")));
-      var card = el("article", {class:"prov-card" + (p.hidden ? " is-hidden" : "")},
-        el("div", {class:"prov-head"},
-          el("div", {class:"cell-main"},
-            el("span", {class:"name prov-name"}, fmtString(p.name)),
-            el("span", {class:"sub"}, sub)),
-          state),
-        el("dl", {class:"prov-stats"},
-          el("div", null, el("dt", null, "Models"), el("dd", {class:"num"}, fmtNum(p.models))),
-          el("div", null, el("dt", null, "Dashboard port"), el("dd", {class:"mono"}, fmtNum(p.dashboard_port_resolved))),
-          el("div", null, el("dt", null, "Link"), el("dd", {class:"small"}, p.up ? "reachable" : "unreachable"))),
-        portPanel,
-        el("div", {class:"prov-foot"},
-          el("div", {class:"prov-switches"}, visibility(i), scheduledProbe(i)),
-          el("div", {class:"prov-actions"},
-            order(i),
-            el("div", {class:"row-actions"}, probeProviderBtn(p), dashBtn(p), gear))));
-      grid.appendChild(card);
+        el("span", {class:"small muted"}, "blank = API port " + fmtNum(p.dashboard_port_resolved))));
+      var metaParts = [el("span", {class:"num"}, fmtNum(p.models) + " models")];
+      if (p.dashboard_port) metaParts.push(el("span", {class:"dotsep"}, "·"), el("span", {class:"mono"}, "dash " + fmtNum(p.dashboard_port_resolved)));
+      metaParts.push(el("span", {class:"dotsep"}, "·"), el("span", null, p.up ? "reachable" : "unreachable"));
+      var card = el("article", {class:"prov-row" + (p.hidden ? " is-hidden" : "")},
+        order(i),
+        el("div", {class:"cell-main prov-id"},
+          el("span", {class:"name prov-name"}, fmtString(p.name)),
+          el("span", {class:"sub"}, sub)),
+        el("div", {class:"prov-meta"}, metaParts),
+        state,
+        el("div", {class:"prov-controls"},
+          visibility(i), scheduledProbe(i),
+          el("div", {class:"row-actions"}, probeProviderBtn(p), dashBtn(p), gear)),
+        portPanel);
+      rows.appendChild(card);
     });
-    body.replaceChildren(grid);
+    body.replaceChildren(rows);
   }
+
   function move(i, delta){
     var j = i + delta;
     if (j < 0 || j >= draft.length) return;
@@ -1582,7 +1578,7 @@ function mountProviders(providers){
     el("div", {class:"panel-head tools-wrap"},
       el("h2", null, "Providers"),
       el("div", {class:"tools"},
-        el("span", {class:"small muted"}, "card order is merge order · first provider wins a duplicate model"),
+        el("span", {class:"small muted"}, "row order is merge order · first provider wins a duplicate model"),
         saveBtn)),
     body));
   paint();
