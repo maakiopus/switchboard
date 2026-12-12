@@ -419,7 +419,7 @@ table.tbl.route-tbl th,table.tbl.route-tbl td{overflow:hidden}
 .prov-port{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
 .prov-label{width:190px; height:26px; padding:0 8px}
 .prov-panel{flex-basis:100%; border-top:1px solid var(--border); padding-top:10px; display:flex; flex-direction:column; gap:8px}
-.prov-gear{width:28px; padding:0}
+.btn.prov-gear{height:30px; padding:0 8px}
 .prov-gear.is-set{color:var(--accent-hover)}
 @media (max-width:700px){.prov-id{flex-basis:100%}.prov-controls{margin-left:0}}
 
@@ -1488,7 +1488,7 @@ function mountProviders(providers){
       onclick:function(){
         panel.hidden = !panel.hidden;
         btn.setAttribute("aria-expanded", panel.hidden ? "false" : "true");
-      }}, svgIcon("gear", 14));
+      }}, svgIcon("gear", 18));
     return btn;
   }
   function visibility(i){
