@@ -1,6 +1,7 @@
 #!/bin/sh
-# llmstack-update — bring ofm to its latest upstream, then rescan the switchboard
-# index. switchboard is image-only now and gpt-load is a pinned image. Safe on cron.
+# llmstack-update — bring ofm and tuxevil-rotator to their latest upstream,
+# then rescan the switchboard index. switchboard is image-only now and
+# gpt-load is a pinned image. Safe on cron.
 #
 #   llmstack-update                update everything, then refresh the index
 #   llmstack-update --check        report local vs upstream + proxy health
@@ -29,6 +30,11 @@ if [ "${1:-}" = "--check" ]; then
         fi
     else
         log "ofm: local=${local_sha:-unknown} upstream=${remote_sha:-unreachable}"
+    fi
+    if [ -x /usr/local/sbin/update-rotator ]; then
+        /usr/local/sbin/update-rotator --check 2>/dev/null || log "rotator: check failed (see update-rotator)"
+    else
+        log "rotator: updater not installed"
     fi
     health=$(curl -fsS -m 5 "${PROXY_URL}/healthz" 2>/dev/null) || health=""
     if [ -n "$health" ]; then
@@ -71,6 +77,11 @@ $(tail -n 15 "$out")"
 }
 
 run_updater ofm /usr/local/sbin/update-ofm || rc=1
+if [ -x /usr/local/sbin/update-rotator ]; then
+    run_updater rotator /usr/local/sbin/update-rotator || rc=1
+else
+    log "rotator: updater not installed, skipping"
+fi
 
 SECRET=$(sed -n 's/^PROXY_SECRET=//p' /opt/switchboard/env 2>/dev/null | head -1)
 refresh_out=$(mktemp /tmp/llmstack-refresh.XXXXXX) || refresh_out="/tmp/llmstack-refresh.$$"

@@ -337,8 +337,10 @@ ssh <stack-host> 'sudo -n rc-service switchboard restart'
   `$?` immediately, then branch.
 - Rollback must restart and re-run the same health check, and say so loudly
   when the old build also fails.
-- Only `update-ofm` remains in `llmstack-update`; switchboard, gpt-load and
-  zen-proxy are image-only and updated by hand.
+- Only `update-ofm` and `update-rotator` run from `llmstack-update`
+  (rotator: digest pull + unit rewrite + restart + health check, opt-in pin
+  at `/usr/local/lib/llmstack/rotator-pinned-digest`); switchboard, gpt-load
+  and zen-proxy are image-only and updated by hand.
 
 Verify a deploy: local `/healthz` model count, `podman logs` shows `listening` +
 `discord bot connected`, and the edge health URL returns the same count.

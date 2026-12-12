@@ -494,7 +494,9 @@ through one AccessKey.
 
 Migration note: the Antigravity and Codex subscription accounts were
 migrated to **tuxevil-rotator** (`127.0.0.1:51200`, `/opt/tuxevil-rotator`,
-unit `deploy/stack/tuxevil-rotator.openrc`) by decrypting gpt-load's
+unit `deploy/stack/tuxevil-rotator.openrc`; install
+`deploy/stack/tuxevil-rotator.env.example` as `/opt/tuxevil-rotator/env` (0600
+podman) before first activating the unit) by decrypting gpt-load's
 credential store (PBKDF2 + HMAC domain key + AES-256-GCM, hex) and importing
 refresh tokens into the rotator. `ofm-sync-upstream` puts the rotator
 upstream ahead of gpt-load when its accounts file exists. gpt-load stays
@@ -1067,15 +1069,16 @@ once more after switching: password → Discord approval → remembered again.
 
 ## 16. Updates
 
-Only ofm auto-updates now (git sha). switchboard, gpt-load and tuxevil-rotator
-are image-only and bumped by hand; there is no build host and no cross-host SSH.
+Only ofm (git sha) and tuxevil-rotator (image digest, optional pin file) auto-update
+now. switchboard and gpt-load are image-only and bumped by hand; there is no build
+host and no cross-host SSH.
 
 | Component | Update source | How |
 |---|---|---|
 | ofm | `Ebony-Vinyl/dsh-our-free-model` `main` | `/usr/local/sbin/update-ofm` (git sha compare + `npm ci`) |
 | switchboard | image | build off-host, `podman load`, `rc-service switchboard restart` |
 | gpt-load | `ghcr.io/tbphp/gpt-load:<tag>` | manual: pull tag, edit `IMAGE` in `/etc/init.d/gpt-load`, restart |
-| tuxevil-rotator | `ghcr.io/tuxevil/tuxevil-rotator` (digest-pinned) | manual: pull new digest, edit `IMAGE` in `/etc/init.d/tuxevil-rotator`, restart |
+| tuxevil-rotator | `ghcr.io/tuxevil/tuxevil-rotator` (digest-pinned) | `/usr/local/sbin/update-rotator` via `llmstack-update` (opt-in pin at `/usr/local/lib/llmstack/rotator-pinned-digest`) |
 | zen-proxy | `12errh/zen-proxy` `main` | manual: rebuild the image off-host from upstream `main` (`deploy/zen-node/`), `podman load`, `rc-service zen-proxy restart`; no auto-updater |
 
 `update-ofm` runs from the daily cron entry through `llmstack-update`.

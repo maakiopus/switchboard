@@ -17,7 +17,7 @@ PORT="51200"
 
 supervisor="supervise-daemon"
 command="/usr/bin/podman"
-command_args="run --rm --replace --name ${RC_SVCNAME} --memory=512m -p 127.0.0.1:${PORT}:${PORT} --userns=keep-id:uid=1000,gid=1000 -v ${DATA_DIR}:/data ${IMAGE}"
+command_args="run --rm --replace --name ${RC_SVCNAME} --memory=512m -p 127.0.0.1:${PORT}:${PORT} --userns=keep-id:uid=1000,gid=1000 --env-file ${APP_DIR}/env -v ${DATA_DIR}:/data ${IMAGE}"
 command_user="${SERVICE_USER}:${SERVICE_USER}"
 command_background="false"
 respawn_delay=5
@@ -38,6 +38,10 @@ start_pre() {
     chmod 0750 "${DATA_DIR}"
     if [ ! -s "${DATA_DIR}/accounts.json" ]; then
         eerror "${DATA_DIR}/accounts.json missing (accounts not migrated yet?)"
+        return 1
+    fi
+    if [ ! -f "${APP_DIR}/env" ]; then
+        eerror "${APP_DIR}/env missing (install deploy/stack/tuxevil-rotator.env.example there, 0600 podman)"
         return 1
     fi
     if ! su -s /bin/sh "${SERVICE_USER}" -c \
