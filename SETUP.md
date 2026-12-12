@@ -471,6 +471,7 @@ ufw allow from <edge-ip> to any port 8080 proto tcp   # on the stack host
 |---|---|---|---|---|---|
 | switchboard | `podman` | `/opt/switchboard` | `<private-ip>:8080` | `switchboard` | `/var/log/switchboard/container.log` |
 | gpt-load | `podman` | `/opt/gpt-load` | `127.0.0.1:18902` (example) | `gpt-load` | `/var/log/gpt-load/container.log` |
+| tuxevil-rotator | `podman` | `/opt/tuxevil-rotator` | `127.0.0.1:51200` (example) | `tuxevil-rotator` | `/var/log/tuxevil-rotator/container.log` |
 | ofm (dsh-our-free-model) | service user | `/opt/ofm` | `127.0.0.1:18900` (example) | `ofm` | `/var/log/ofm/service.log` |
 | zen-proxy | `podman` | `/opt/zen-proxy` | `127.0.0.1:8788` (example) | `zen-proxy` | `/var/log/zen-proxy/container.log` |
 
@@ -490,6 +491,18 @@ Rules:
 unit). Create groups for the pools you need (e.g. Codex, Antigravity, Gemini
 AI Studio keys) and add accounts/keys in its UI; switchboard consumes them
 through one AccessKey.
+
+Migration note: the Antigravity and Codex subscription accounts were
+migrated to **tuxevil-rotator** (`127.0.0.1:51200`, `/opt/tuxevil-rotator`,
+unit `deploy/stack/tuxevil-rotator.openrc`) by decrypting gpt-load's
+credential store (PBKDF2 + HMAC domain key + AES-256-GCM, hex) and importing
+refresh tokens into the rotator. `ofm-sync-upstream` puts the rotator
+upstream ahead of gpt-load when its accounts file exists. gpt-load stays
+wired for Codex luna/sol dispatch (the rotator does not dispatch those yet)
+and its Gemini API-key group; its Antigravity pool is dead (TOS suspensions)
+and sinks via failed evidence. To revert: stop the tuxevil-rotator unit,
+remove its accounts file, and re-run the sync. Rotator runs file-mode (no
+Postgres): virtual keys are unenforced, so the port must stay loopback-only.
 
 Access: the UI is loopback-only — `ssh -L 18902:127.0.0.1:18902 <stack-host>`,
 login key from `/opt/gpt-load/env` (`AUTH_KEY`). Switchboard uses an
@@ -1054,14 +1067,15 @@ once more after switching: password → Discord approval → remembered again.
 
 ## 16. Updates
 
-Only ofm auto-updates now (git sha). switchboard and gpt-load are image-only and
-bumped by hand; there is no build host and no cross-host SSH.
+Only ofm auto-updates now (git sha). switchboard, gpt-load and tuxevil-rotator
+are image-only and bumped by hand; there is no build host and no cross-host SSH.
 
 | Component | Update source | How |
 |---|---|---|
 | ofm | `Ebony-Vinyl/dsh-our-free-model` `main` | `/usr/local/sbin/update-ofm` (git sha compare + `npm ci`) |
 | switchboard | image | build off-host, `podman load`, `rc-service switchboard restart` |
 | gpt-load | `ghcr.io/tbphp/gpt-load:<tag>` | manual: pull tag, edit `IMAGE` in `/etc/init.d/gpt-load`, restart |
+| tuxevil-rotator | `ghcr.io/tuxevil/tuxevil-rotator` (digest-pinned) | manual: pull new digest, edit `IMAGE` in `/etc/init.d/tuxevil-rotator`, restart |
 | zen-proxy | `12errh/zen-proxy` `main` | manual: rebuild the image off-host from upstream `main` (`deploy/zen-node/`), `podman load`, `rc-service zen-proxy restart`; no auto-updater |
 
 `update-ofm` runs from the daily cron entry through `llmstack-update`.
@@ -1143,6 +1157,9 @@ unit. Layout/source container build: `deploy/zen-node/`.
 
 ### Removed services
 
-tuxevil-rotator and codex-lb were removed (2026-11-14); their
-units, data, images and updaters are gone. Codex/Antigravity accounts live in
-gpt-load; perchai-2api remains installed but disabled.
+codex-lb was removed (2026-11-14); its unit, data, image and updater are
+gone. tuxevil-rotator was also removed then, but **reinstalled 2026-12-12**:
+the Codex and Antigravity subscription accounts were migrated back from
+gpt-load (decrypt-and-import, §15B note) and it now serves them alongside
+gpt-load (which keeps Codex luna/sol dispatch and Gemini keys).
+perchai-2api remains installed but disabled.

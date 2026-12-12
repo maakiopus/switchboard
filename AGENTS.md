@@ -240,11 +240,12 @@ ufw allow from <edge-ip> to any port 8080 proto tcp   # on the stack host
 
 | Piece | Location | Listen |
 |---|---|---|
-| switchboard | `/opt/switchboard` (sources, env, data), image-only (no build host); upstreams = OFM `:18900` + gpt-load `:18902` + zen-proxy `:8788` (zen-gated) | private IP `:8080` |
+| switchboard | `/opt/switchboard` (sources, env, data), image-only (no build host); upstreams = OFM `:18900` + tuxevil-rotator `:51200` + gpt-load `:18902` + zen-proxy `:8788` (zen-gated) | private IP `:8080` |
+| tuxevil-rotator | `/opt/tuxevil-rotator` (data/accounts.json holds migrated Codex+Antigravity refresh tokens, 0600), image digest-pinned in unit; file mode (no Postgres, virtual keys unenforced, must stay loopback) | `127.0.0.1:51200` |
 | ofm | `/opt/ofm` (git checkout + node_modules + `bin/bun`) | `127.0.0.1:18900` |
-| gpt-load | `/opt/gpt-load` (env, `data/gpt-load.db` + `encryption.key`), image pinned in unit | `127.0.0.1:18902` |
+| gpt-load | `/opt/gpt-load` (env, `data/gpt-load.db` + `encryption.key`), image pinned in unit; retained for Codex luna/sol + Gemini keys after the account migration to tuxevil-rotator (its Antigravity pool is TOS-dead) | `127.0.0.1:18902` |
 | zen-proxy | `/opt/zen-proxy` (data: `zen-proxy.json`), image built off-host from `12errh/zen-proxy` main (Bun required — the Zen gateway fingerprints the TLS stack); wired as a zen-gated explicit upstream (`-zen-upstream`, keyless `PROXY_UPSTREAMS` spec kept by `ofm-sync-upstream`); no auto-updater | `127.0.0.1:8788` |
-| logs | `/var/log/{switchboard,ofm,gpt-load,zen-proxy}` | |
+| logs | `/var/log/{switchboard,ofm,gpt-load,zen-proxy,tuxevil-rotator}` | |
 | updates | updater scripts + `llmstack-update`, cron `17 4 * * *`, webhook `/etc/llmstack/discord-webhook` | |
 
 Unit templates live in `deploy/stack/` (switchboard's is generic — add your
@@ -277,7 +278,15 @@ Podman quirks on the reference stack host (cost an hour, remember them):
   the stack host, then restart the unit.
 
 **gpt-load:** the multi-credential gateway owns provider pools (e.g. Codex,
-Antigravity, Gemini AI Studio — create groups as needed). An AccessKey scoped
+Antigravity, Gemini AI Studio — create groups as needed). Its Antigravity
+and Codex **subscription accounts were migrated to tuxevil-rotator**
+(decrypt `credentials.data` with PBKDF2/HMAC-domain AES-256-GCM per
+`internal/platform/encryption` upstream, import refresh tokens via the
+rotator CLI); `ofm-sync-upstream` emits the rotator upstream ahead of
+gpt-load while `/opt/tuxevil-rotator/data/accounts.json` exists. gpt-load
+stays wired for Codex models the rotator does not dispatch yet (luna/sol)
+and Gemini keys; its Antigravity pool is TOS-dead (appeal page shows
+“active” — the suspension is service-scoped and reproduces in any client). An AccessKey scoped
 to your groups lives at `/opt/gpt-load/access-key` (0600) and is appended to
 `PROXY_UPSTREAMS` by `ofm-sync-upstream` as `http://127.0.0.1:18902|<key>`.
 The management/login key lives in `/opt/gpt-load/env` (`AUTH_KEY`); the UI is

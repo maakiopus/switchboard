@@ -1,0 +1,50 @@
+#!/sbin/openrc-run
+# tuxevil-rotator — multi-account Antigravity + Codex rotator (loopback).
+# Accounts were migrated from gpt-load (see ofm-sync-upstream); gpt-load
+# remains only for Codex luna/sol dispatch. File-mode config: no Postgres,
+# so virtual keys are unenforced and the proxy is unauthenticated — it must
+# stay bound to loopback (ofm-sync-upstream wires it as a bare upstream).
+name="tuxevil-rotator"
+description="Tuxevil Rotator: Antigravity + Codex account rotation, OpenAI-compatible"
+
+SERVICE_USER="podman"
+APP_DIR="/opt/tuxevil-rotator"
+DATA_DIR="${APP_DIR}/data"
+RUNTIME_DIR="/run/${RC_SVCNAME}"
+LOG_DIR="/var/log/tuxevil-rotator"
+IMAGE="ghcr.io/tuxevil/tuxevil-rotator@sha256:5ffb4dba1749cf3f126a23a044c90cfd5a1c3f0ed3f4589f5fd0674bd01736a3"
+PORT="51200"
+
+supervisor="supervise-daemon"
+command="/usr/bin/podman"
+command_args="run --rm --replace --name ${RC_SVCNAME} --memory=512m -p 127.0.0.1:${PORT}:${PORT} --userns=keep-id:uid=1000,gid=1000 -v ${DATA_DIR}:/data ${IMAGE}"
+command_user="${SERVICE_USER}:${SERVICE_USER}"
+command_background="false"
+respawn_delay=5
+respawn_max=0
+respawn_period=1800
+output_log="${LOG_DIR}/container.log"
+error_log="${LOG_DIR}/container.log"
+export HOME="$(awk -F: -v u="$SERVICE_USER" '$1==u{print $6}' /etc/passwd)"
+export XDG_RUNTIME_DIR="${RUNTIME_DIR}"
+
+depend() { need net; }
+
+start_pre() {
+    mkdir -p "${RUNTIME_DIR}" "${LOG_DIR}" "${DATA_DIR}"
+    chown "${SERVICE_USER}:${SERVICE_USER}" "${RUNTIME_DIR}" "${LOG_DIR}" "${DATA_DIR}"
+    chmod 0700 "${RUNTIME_DIR}"
+    chmod 0750 "${LOG_DIR}"
+    chmod 0750 "${DATA_DIR}"
+    if [ ! -s "${DATA_DIR}/accounts.json" ]; then
+        eerror "${DATA_DIR}/accounts.json missing (accounts not migrated yet?)"
+        return 1
+    fi
+    if ! su -s /bin/sh "${SERVICE_USER}" -c \
+        "export HOME=${HOME} XDG_RUNTIME_DIR=${RUNTIME_DIR}; podman image exists ${IMAGE}"; then
+        ebegin "Pulling ${IMAGE}"
+        su -s /bin/sh "${SERVICE_USER}" -c \
+            "export HOME=${HOME} XDG_RUNTIME_DIR=${RUNTIME_DIR}; podman pull ${IMAGE}" >/dev/null
+        eend $? || return 1
+    fi
+}
