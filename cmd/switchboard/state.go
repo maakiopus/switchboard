@@ -71,6 +71,9 @@ type providerPref struct {
 	// DashboardPort overrides the port the provider's web dashboard is served
 	// on (embedded via /dash/provider-dash/). Zero means the provider's API port.
 	DashboardPort int `json:"dashboard_port,omitempty"`
+	// Label is the operator's display name for the provider (empty = the
+	// upstream's own name). Keys stay the provider address everywhere.
+	Label string `json:"label,omitempty"`
 }
 
 // Hide reasons. A manual hide is the operator's decision and stays; an auto
@@ -142,6 +145,10 @@ type probeRecord struct {
 	// Checks counts every observation recorded for this model — scheduled
 	// checks, manual probes and real served requests alike, passed or failed.
 	Checks int `json:"checks,omitempty"`
+	// Addr is the provider that produced this record (empty on legacy
+	// records written before per-provider tagging). Health synthesis only
+	// applies the record to that provider's candidates.
+	Addr string `json:"addr,omitempty"`
 }
 
 type auditEvent struct {
@@ -612,6 +619,28 @@ func (s *store) setDashboardPort(addr string, port int) {
 		s.st.Providers[addr] = p
 	}
 	p.DashboardPort = port
+	s.markDirtyLocked()
+}
+
+// setProviderLabels sets (or clears, with "") display labels per provider
+// address without touching other preferences.
+func (s *store) setProviderLabels(labels map[string]string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.st.Providers == nil {
+		s.st.Providers = map[string]*providerPref{}
+	}
+	for addr, label := range labels {
+		p := s.st.Providers[addr]
+		if p == nil {
+			p = &providerPref{}
+			s.st.Providers[addr] = p
+		}
+		p.Label = label
+	}
 	s.markDirtyLocked()
 }
 

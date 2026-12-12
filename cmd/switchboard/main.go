@@ -225,6 +225,11 @@ type gateway struct {
 
 	mu   sync.Mutex
 	snap atomic.Pointer[snapshot]
+	// lastCompleteSnap is the last catalog cycle deemed complete (see
+	// pruneComplete); pruneMisses counts consecutive complete-looking
+	// cycles against an incomplete baseline before pruning resumes.
+	lastCompleteSnap atomic.Pointer[snapshot]
+	pruneMisses      atomic.Int64
 
 	zenModels  map[string]bool
 	zenFetched time.Time
@@ -989,14 +994,14 @@ func (g *gateway) serveInference(w http.ResponseWriter, r *http.Request, start t
 	}
 
 	if sw, ok := w.(*statusWriter); ok {
-		sw.model, sw.upstream = pk.model, u.name
+		sw.model, sw.upstream = pk.model, g.providerLabelName(u)
 	}
 	// Set the log fields before ServeHTTP: a client abort during streaming
 	// panics with http.ErrAbortHandler and skips the code after this call.
 	if pk.stream {
 		s := newSSEWriter(w, sseGrace, sseBeat, keepaliveFrame(r.URL.Path))
 		defer func() {
-			g.noteRequestOutcome(pk.model, s.errCode, time.Since(start).Milliseconds(), "")
+			g.noteRequestOutcome(pk.model, u.addr, s.errCode, time.Since(start).Milliseconds(), "")
 			s.Close()
 		}()
 		u.proxy.ServeHTTP(s, r)
@@ -1004,14 +1009,14 @@ func (g *gateway) serveInference(w http.ResponseWriter, r *http.Request, start t
 	}
 	u.proxy.ServeHTTP(w, r)
 	if sw, ok := w.(*statusWriter); ok {
-		g.noteRequestOutcome(pk.model, sw.status, time.Since(start).Milliseconds(), "")
+		g.noteRequestOutcome(pk.model, u.addr, sw.status, time.Since(start).Milliseconds(), "")
 	}
 }
 
 // noteRequestOutcome turns a real inference response into probe evidence: a
 // success keeps the streak alive, a failure marks the model bad for routing.
 // Real traffic is the cheapest probe there is, so every answer counts.
-func (g *gateway) noteRequestOutcome(model string, status int, ms int64, detail string) {
+func (g *gateway) noteRequestOutcome(model, addr string, status int, ms int64, detail string) {
 	if g.store == nil || model == "" || status == 0 {
 		return
 	}
@@ -1019,7 +1024,13 @@ func (g *gateway) noteRequestOutcome(model string, status int, ms int64, detail 
 		return
 	}
 	ok := status >= 200 && status < 300
-	rec := probeRecord{At: time.Now().UTC().Round(time.Second), OK: ok, MS: ms, Status: status}
+	if !ok && !recordableFailure(status, detail) {
+		// Client-shaped (or otherwise unrecordable) failures are evidence
+		// about the caller's request, not the model — same gate the
+		// failover engine uses, so legacy paths cannot poison the ledger.
+		return
+	}
+	rec := probeRecord{At: time.Now().UTC().Round(time.Second), OK: ok, MS: ms, Status: status, Addr: addr}
 	if !ok {
 		rec.Error = fmt.Sprintf("request: HTTP %d", status)
 		if detail != "" {
@@ -1037,7 +1048,7 @@ func (g *gateway) serveDefault(w http.ResponseWriter, r *http.Request, start tim
 	}
 	u := snap.upstreams[0]
 	if sw, ok := w.(*statusWriter); ok {
-		sw.upstream = u.name
+		sw.upstream = g.providerLabelName(u)
 	}
 	u.proxy.ServeHTTP(w, r)
 }
@@ -1464,6 +1475,26 @@ func (g *gateway) reindex() *snapshot {
 	return g.indexLocked(ordered)
 }
 
+// pruneComplete reports whether snap looks like a complete catalog cycle
+// relative to prev: every previous provider still present, and none of them
+// suddenly model-empty (the signature of a failed fetch, not a real removal).
+func pruneComplete(prev, snap *snapshot) bool {
+	if prev == nil || snap == nil || len(prev.all) == 0 {
+		return false
+	}
+	now := map[string]int{}
+	for _, u := range snap.all {
+		now[u.addr] = len(u.models)
+	}
+	for _, u := range prev.all {
+		n, ok := now[u.addr]
+		if !ok || (len(u.models) > 0 && n == 0) {
+			return false
+		}
+	}
+	return true
+}
+
 // indexLocked applies dashboard preferences: reorder providers, drop hidden
 // providers and hidden models from the served catalog. Hidden entries stay in
 // snap.all so the UI can bring them back without a restart.
@@ -1478,6 +1509,7 @@ func (g *gateway) indexLocked(ordered []*upstream) *snapshot {
 		})
 	}
 
+	prevSnap := g.snap.Load()
 	snap, hidden, hiddenCount := buildIndex(ordered, prefs, hiddenModels)
 	sort.Strings(snap.list)
 	g.snap.Store(snap)
@@ -1490,6 +1522,38 @@ func (g *gateway) indexLocked(ordered []*upstream) *snapshot {
 		log.Printf("index: %d models from %d upstreams (%d model(s) hidden)", len(snap.list), len(snap.upstreams), hiddenCount)
 	default:
 		log.Printf("index: %d models from %d upstreams", len(snap.list), len(snap.upstreams))
+	}
+	// Drop evidence for models/providers the catalog no longer carries so
+	// state and learned health cannot grow orphans forever. Skipped when
+	// this cycle looks partial (a previous provider missing entirely, or a
+	// previously-populated provider suddenly model-empty) or on the first
+	// index after boot — a transient discovery miss must not erase history.
+	pruneBase := g.lastCompleteSnap.Load()
+	if pruneBase == nil {
+		pruneBase = prevSnap
+	}
+	pruneNow := pruneComplete(pruneBase, snap)
+	if !pruneNow && pruneComplete(prevSnap, snap) {
+		// Two consecutive cycles agree the provider/model is gone: prune
+		// against the immediate previous cycle instead of the stale baseline.
+		if g.pruneMisses.Add(1) >= 2 {
+			pruneNow = true
+		}
+	} else if pruneNow {
+		g.pruneMisses.Store(0)
+	}
+	if g.store != nil && pruneNow {
+		g.lastCompleteSnap.Store(snap)
+		keepModels := map[string]bool{}
+		keepPairs := map[string]bool{}
+		for _, u := range snap.all {
+			for _, m := range u.models {
+				keepModels[m] = true
+				keepPairs[routeKey(u.addr, m)] = true
+			}
+		}
+		g.store.pruneProbes(keepModels)
+		g.router.prune(keepPairs)
 	}
 	return snap
 }

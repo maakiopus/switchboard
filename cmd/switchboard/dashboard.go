@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const dashPrefix = "/dash"
@@ -382,13 +383,13 @@ func (g *gateway) dashOverview(w http.ResponseWriter, r *http.Request) {
 			hiddenCount++
 		}
 		wg.Add(1)
-		go func(u *upstream, hidden bool) {
+		go func(u *upstream, hidden bool, label string) {
 			defer wg.Done()
 			up := tcpUp(u.addr, 400*time.Millisecond)
 			mu.Lock()
-			ups = append(ups, upOut{Name: u.name, Origin: u.origin, Addr: u.addr, Models: len(u.models), Hidden: hidden, Up: up, Key: u.addr})
+			ups = append(ups, upOut{Name: providerDisplayName(u.name, label), Origin: u.origin, Addr: u.addr, Models: len(u.models), Hidden: hidden, Up: up, Key: u.addr})
 			mu.Unlock()
-		}(u, p.Hidden)
+		}(u, p.Hidden, p.Label)
 	}
 	wg.Wait()
 	sort.SliceStable(ups, func(i, j int) bool {
@@ -503,10 +504,20 @@ func (g *gateway) dashOverview(w http.ResponseWriter, r *http.Request) {
 
 // ---------------------------------------------------------------- providers
 
+// providerDisplayName resolves a provider's shown name: the operator's
+// label when set, otherwise the upstream's own name. Keys stay addresses.
+func providerDisplayName(name, label string) string {
+	if label != "" {
+		return label
+	}
+	return name
+}
+
 type providerOut struct {
 	idx     int
 	Key     string `json:"key"`
 	Name    string `json:"name"`
+	Label   string `json:"label,omitempty"`
 	Addr    string `json:"addr"`
 	Models  int    `json:"models"`
 	Total   int    `json:"total"`
@@ -529,7 +540,7 @@ func (g *gateway) providerList() []providerOut {
 	for i, u := range snap.all {
 		p := prefs[u.addr]
 		out = append(out, providerOut{
-			Key: u.addr, Name: u.name, Addr: u.addr, Models: len(u.models),
+			Key: u.addr, Name: providerDisplayName(u.name, p.Label), Label: p.Label, Addr: u.addr, Models: len(u.models),
 			Total: u.total, Zen: u.zen, Origin: u.origin, NoProbe: p.NoProbe, Hidden: p.Hidden, Order: p.Order, Up: len(u.models) > 0,
 			DashboardPort: p.DashboardPort, DashboardPortResolved: resolveDashboardPort(u, p.DashboardPort),
 			idx: i,
@@ -552,10 +563,11 @@ func (g *gateway) dashProvidersGet(w http.ResponseWriter, r *http.Request) {
 
 func (g *gateway) dashProvidersPut(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Order          []string       `json:"order"`
-		Hidden         []string       `json:"hidden"`
-		NoProbe        []string       `json:"no_probe"`
-		DashboardPorts map[string]int `json:"dashboard_ports"`
+		Order          []string          `json:"order"`
+		Hidden         []string          `json:"hidden"`
+		NoProbe        []string          `json:"no_probe"`
+		DashboardPorts map[string]int    `json:"dashboard_ports"`
+		Labels         map[string]string `json:"labels"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		errJSON(w, http.StatusBadRequest, "invalid json")
@@ -587,11 +599,55 @@ func (g *gateway) dashProvidersPut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	labels := make(map[string]string, len(body.Labels))
+	// Duplicate detection also covers labels already stored and other
+	// providers' raw names, so partial PUTs cannot create display collisions.
+	seenLabels := map[string]string{}
+	for addr, pref := range g.store.providerPrefs() {
+		if pref.Label != "" {
+			if _, inPayload := body.Labels[addr]; !inPayload {
+				seenLabels[strings.ToLower(pref.Label)] = addr
+			}
+		}
+	}
+	for _, u := range g.snap.Load().all {
+		if lbl, inPayload := body.Labels[u.addr]; !inPayload || strings.TrimSpace(lbl) == "" {
+			seenLabels[strings.ToLower(u.name)] = u.addr
+		}
+	}
+	for addr, label := range body.Labels {
+		if !known[addr] {
+			errJSON(w, http.StatusBadRequest, "unknown provider "+addr)
+			return
+		}
+		label = strings.TrimSpace(label)
+		if label != "" {
+			if other, dup := seenLabels[strings.ToLower(label)]; dup && other != addr {
+				errJSON(w, http.StatusBadRequest, "duplicate label "+label+" for "+addr+" and "+other)
+				return
+			}
+			seenLabels[strings.ToLower(label)] = addr
+		}
+		if len([]rune(label)) > 48 {
+			errJSON(w, http.StatusBadRequest, "label too long for "+addr)
+			return
+		}
+		for _, r := range label {
+			if unicode.IsControl(r) {
+				errJSON(w, http.StatusBadRequest, "label has control characters for "+addr)
+				return
+			}
+		}
+		labels[addr] = label
+	}
 	g.store.setProviderPrefsAll(body.Order, body.Hidden, body.NoProbe)
 	for addr, port := range body.DashboardPorts {
 		g.store.setDashboardPort(addr, port)
 	}
-	g.audit("providers", "order/hidden/probe updated (%d ordered, %d hidden, %d probe-off)", len(body.Order), len(body.Hidden), len(body.NoProbe))
+	if len(labels) > 0 {
+		g.store.setProviderLabels(labels)
+	}
+	g.audit("providers", "order/hidden/probe updated (%d ordered, %d hidden, %d probe-off, %d labels)", len(body.Order), len(body.Hidden), len(body.NoProbe), len(labels))
 	g.reindex()
 	writeJSON(w, 200, map[string]any{"ok": true, "providers": g.providerList()})
 }
@@ -775,18 +831,20 @@ func (g *gateway) dashModelsGet(w http.ResponseWriter, r *http.Request) {
 	groups := make([]modelGroup, 0, len(snap.all))
 	for _, u := range snap.all {
 		providerHidden := prefs[u.addr].Hidden
-		grp := modelGroup{Provider: u.name, Origin: u.origin, Addr: u.addr, NoProbe: prefs[u.addr].NoProbe, Hidden: providerHidden, Up: len(u.models) > 0}
+		grp := modelGroup{Provider: providerDisplayName(u.name, prefs[u.addr].Label), Origin: u.origin, Addr: u.addr, NoProbe: prefs[u.addr].NoProbe, Hidden: providerHidden, Up: len(u.models) > 0}
 		for _, id := range u.models {
 			reason := g.store.hideReason(id)
 			out := modelOut{
-				Model: id, Provider: u.name, Addr: u.addr,
+				Model: id, Provider: providerDisplayName(u.name, prefs[u.addr].Label), Addr: u.addr,
 				Hidden: hidden[id], Shared: shared[id], Auto: reason == hideAuto,
 				Reason: reason,
 			}
+			ownerRaw := ""
 			if owner := snap.models[id]; owner != nil {
-				out.Owner = owner.name
+				ownerRaw = owner.name
+				out.Owner = providerDisplayName(owner.name, prefs[owner.addr].Label)
 			}
-			out.Served = !providerHidden && !out.Hidden && out.Owner == u.name
+			out.Served = !providerHidden && !out.Hidden && ownerRaw == u.name
 			if m := matched[id]; m != nil {
 				out.Slug, out.AAName, out.Source = m.Slug, m.Name, "auto"
 			}
@@ -796,7 +854,7 @@ func (g *gateway) dashModelsGet(w http.ResponseWriter, r *http.Request) {
 			if slug, ok := storeAliases[id]; ok {
 				out.Source, out.Slug = "override", slug
 			}
-			if rec, ok := probes[id]; ok {
+			if rec, ok := probes[id]; ok && (rec.Addr == "" || rec.Addr == u.addr) {
 				out.Probe = &rec
 			}
 			grp.Models = append(grp.Models, out)
@@ -1024,7 +1082,13 @@ func (g *gateway) dashProbe(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, http.StatusServiceUnavailable, "probe runner unavailable")
 		return
 	}
-	if !g.checker.start(ids) {
+	started := false
+	if provider != "" {
+		started = g.checker.startProvider(provider, ids)
+	} else {
+		started = g.checker.start(ids)
+	}
+	if !started {
 		errJSON(w, http.StatusConflict, "a probe sweep is already running")
 		return
 	}

@@ -42,6 +42,9 @@ type prober struct {
 	done  int
 	began time.Time
 	last  time.Time
+	// providerAddr, when set, pins a manual provider sweep to that
+	// provider instead of probing each model failover-style.
+	providerAddr string
 }
 
 func newProber(g *gateway) *prober { return &prober{g: g} }
@@ -56,6 +59,16 @@ func (p *prober) busy() (running bool, done, total int, started, last time.Time)
 // start launches checks for the given model ids in the background and reports
 // false when a sweep is already in flight.
 func (p *prober) start(ids []string) bool {
+	return p.startSweep(ids, "")
+}
+
+// startProvider is start pinned to one provider (manual per-provider check):
+// every id is probed against that provider only, never its siblings.
+func (p *prober) startProvider(addr string, ids []string) bool {
+	return p.startSweep(ids, addr)
+}
+
+func (p *prober) startSweep(ids []string, providerAddr string) bool {
 	p.mu.Lock()
 	if p.run {
 		p.mu.Unlock()
@@ -66,6 +79,7 @@ func (p *prober) start(ids []string) bool {
 		return false
 	}
 	p.run, p.total, p.done, p.began = true, len(ids), 0, time.Now()
+	p.providerAddr = providerAddr
 	p.mu.Unlock()
 
 	go p.sweep(ids)
@@ -74,9 +88,16 @@ func (p *prober) start(ids []string) bool {
 
 // sweep probes ids with bounded concurrency and stores each result.
 func (p *prober) sweep(ids []string) {
+	// A pinned (per-provider) sweep must not auto-hide or restore models:
+	// its results describe one provider's copy only, never the model's
+	// global state. Captured here (before goroutines launch) to keep the
+	// read race-free against the defer clear below.
+	pinned := p.providerAddr != ""
+	pinAddr := p.providerAddr
 	defer func() {
 		p.mu.Lock()
 		p.run = false
+		p.providerAddr = ""
 		p.last = time.Now()
 		done, total := p.done, p.total
 		p.mu.Unlock()
@@ -84,7 +105,9 @@ func (p *prober) sweep(ids []string) {
 		if p.g.feed != nil {
 			p.g.feed.publish(probeEvent{Kind: "sweep-end", Done: done, Total: total, At: time.Now().UTC()})
 		}
-		p.g.restorePassingModels()
+		if !pinned {
+			p.g.restorePassingModels()
+		}
 	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), p.g.modelProbeTimeout()*time.Duration(len(ids)+1))
@@ -103,11 +126,17 @@ func (p *prober) sweep(ids []string) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			rec := p.g.probeModel(ctx, id)
+			var rec probeRecord
+			if pinned {
+				rec = p.g.probeModelAt(ctx, id, p.g.upstreamByAddr(pinAddr))
+			} else {
+				rec = p.g.probeAnyProvider(ctx, id)
+			}
 			recs[i] = rec
 			if p.g.store != nil {
 				p.g.store.setProbe(id, rec)
 			}
+			p.g.noteProbeOutcome(id, rec)
 			p.mu.Lock()
 			p.done++
 			done := p.done
@@ -127,6 +156,11 @@ func (p *prober) sweep(ids []string) {
 	wg.Wait()
 
 	// Hide the fresh failures after the sweep so a batch costs one re-index.
+	// Pinned sweeps never hide: a single dead copy says nothing about the
+	// model's other providers.
+	if pinned {
+		return
+	}
 	failed := make([]string, 0, len(ids))
 	for i, rec := range recs {
 		if !rec.OK {
@@ -164,9 +198,90 @@ func (g *gateway) autoHideFailed(ids []string) {
 	g.reindex()
 }
 
-// probeModel sends one minimal completion for id and reports the outcome.
+// probeModel sends one minimal completion for id via its catalog winner and
+// reports the outcome.
 func (g *gateway) probeModel(ctx context.Context, id string) probeRecord {
-	u := g.probeTarget(id)
+	return g.probeModelAt(ctx, id, g.probeTarget(id))
+}
+
+// probeProviders lists every provider that could answer id: served providers
+// in merge order, falling back to any catalog provider listing it (a hidden
+// provider's copy is still probeable for restore checks).
+func (g *gateway) probeProviders(id string) []*upstream {
+	snap := g.snap.Load()
+	if snap == nil {
+		return nil
+	}
+	if ups := snap.providersFor(id); len(ups) > 0 {
+		return ups
+	}
+	var out []*upstream
+	for _, u := range snap.all {
+		for _, m := range u.models {
+			if m == id {
+				out = append(out, u)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (g *gateway) upstreamByAddr(addr string) *upstream {
+	snap := g.snap.Load()
+	if snap == nil {
+		return nil
+	}
+	for _, u := range snap.all {
+		if u.addr == addr {
+			return u
+		}
+	}
+	return nil
+}
+
+// probeAnyProvider probes id failover-style: each serving provider in merge
+// order until one answers. The record carries the answering provider's addr
+// (or the first provider's failure when all fail), so a sibling provider's
+// dead copy can never poison this provider's health or hide the model while
+// any copy still answers.
+func (g *gateway) probeAnyProvider(ctx context.Context, id string) probeRecord {
+	ups := g.probeProviders(id)
+	if len(ups) == 0 {
+		return probeRecord{At: time.Now().UTC(), Error: "model not served by any provider"}
+	}
+	var first probeRecord
+	for i, u := range ups {
+		rec := g.probeModelAt(ctx, id, u)
+		if rec.OK {
+			return rec
+		}
+		if i == 0 {
+			first = rec
+		}
+	}
+	return first
+}
+
+// noteProbeOutcome feeds a probe result into learned routing health for the
+// provider that produced it, so probe and live evidence stay one memory:
+// a passing check clears that candidate's cooldown/streak, a recordable
+// failure cools it with the shared classifier.
+func (g *gateway) noteProbeOutcome(id string, rec probeRecord) {
+	if g.router == nil || rec.Addr == "" {
+		return
+	}
+	if rec.OK {
+		g.router.observeSuccess(rec.Addr, id, rec.MS)
+		return
+	}
+	if recordableFailure(rec.Status, rec.Error) {
+		g.router.observeFailure(rec.Addr, id, rec.Status, rec.Error, classifyFailure(rec.Status, rec.Error, 0), 0)
+	}
+}
+
+// probeModelAt sends one minimal completion for id to one provider.
+func (g *gateway) probeModelAt(ctx context.Context, id string, u *upstream) probeRecord {
 	if u == nil {
 		return probeRecord{At: time.Now().UTC(), Error: "model not served by any provider"}
 	}
@@ -197,7 +312,7 @@ func (g *gateway) probeModel(ctx context.Context, id string) probeRecord {
 		client = probeClient
 	}
 	resp, err := client.Do(req)
-	rec := probeRecord{At: time.Now().UTC().Round(time.Second)}
+	rec := probeRecord{At: time.Now().UTC().Round(time.Second), Addr: u.addr}
 	if err != nil {
 		rec.Error = probeErrText(err.Error())
 		return rec

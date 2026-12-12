@@ -419,6 +419,7 @@ dl.prov-stats div{display:flex; flex-direction:column; gap:2px; min-width:0}
 dl.prov-stats dt{color:var(--muted); font-size:10.5px; text-transform:uppercase; letter-spacing:.07em}
 dl.prov-stats dd{margin:0; font-weight:600; font-size:13px; overflow-wrap:anywhere}
 .prov-port{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.prov-label{width:190px; height:26px; padding:0 8px}
 .prov-port-panel{border-top:1px solid var(--border); padding-top:10px}
 .prov-gear{width:28px; padding:0}
 .prov-gear.is-set{color:var(--accent-hover)}
@@ -858,19 +859,32 @@ function toast(message, kind){
 }
 
 /* ———————————————————————————————————————————————— live probe feed */
-var pfState = { es:null, retry:null, ok:0, bad:0, done:0, total:0, running:false, hideTimer:null };
+var pfState = { es:null, retry:null, ok:0, bad:0, done:0, total:0, running:false, hideTimer:null, hovered:false, dismissed:false, shownAt:0 };
 function pfHost(){ return $("#probe-feed"); }
-function pfShow(){ var h = pfHost(); if (h) h.hidden = false; }
-function pfHide(){ var h = pfHost(); if (h) h.hidden = true; pfClearHide(); }
+function pfShow(){
+  var h = pfHost();
+  if (h && h.hidden) pfState.shownAt = Date.now();
+  if (h) h.hidden = false;
+}
+// Browsers fire mouseenter when an element appears under a stationary
+// cursor; that is not the operator hovering, so entrances in the first
+// 500ms after the panel appears do not pause the hide timer.
+function pfHoverAllowed(){ return Date.now() - pfState.shownAt >= 500; }
+function pfHide(){ var h = pfHost(); if (h) h.hidden = true; pfState.hovered = false; pfClearHide(); }
 function pfClearHide(){ if (pfState.hideTimer) { clearTimeout(pfState.hideTimer); pfState.hideTimer = null; } }
-function pfScheduleHide(){
+// Hide 9s after the sweep settles. Re-polls instead of giving up while a
+// sweep is (believed) running or the operator is hovering: a dropped
+// sweep-end must never strand the panel. Hover is tracked from real pointer
+// movement, not :hover — a panel that appears under a parked cursor has
+// never been entered and must still hide on schedule.
+function pfScheduleHide(delay){
   pfClearHide();
   pfState.hideTimer = setTimeout(function () {
-    if (pfState.running) return;
-    var h = pfHost();
-    if (h && h.matches(":hover")) { pfScheduleHide(); return; }
+    pfState.hideTimer = null;
+    if (pfState.running) { pfScheduleHide(1500); return; }
+    if (pfState.hovered) { pfScheduleHide(1000); return; }
     pfHide();
-  }, 9000);
+  }, typeof delay === "number" ? delay : 9000);
 }
 function pfProgress(done, total){
   var bar = $("#pf-bar");
@@ -925,11 +939,14 @@ function pfOnEvent(kind, data){
     pfState.done = data.done || 0;
     pfState.running = pfState.total > 0 && pfState.done < pfState.total;
     if (!pfState.total) { pfHide(); return; }
+    if (pfState.dismissed) return;
     pfShow(); pfProgress(pfState.done, pfState.total); pfCounts();
+    if (!pfState.running) pfScheduleHide();
     return;
   }
   if (kind === "sweep-start") {
     pfState.ok = 0; pfState.bad = 0; pfState.done = 0; pfState.total = data.total || 0; pfState.running = true;
+    pfState.dismissed = false;
     pfClearRows(); pfShow(); pfClearHide();
     if (state.route === "models") pollProbe();
     var t = $("#pf-title"); if (t) t.textContent = "Probe sweep";
@@ -941,7 +958,11 @@ function pfOnEvent(kind, data){
     if (typeof data.done === "number") pfState.done = data.done;
     if (typeof data.total === "number") pfState.total = data.total;
     if (data.ok === true) pfState.ok++; else pfState.bad++;
-    pfShow(); pfPush(data); pfProgress(pfState.done, pfState.total); pfCounts();
+    // Self-heal a dropped sweep-end: the last probe itself settles the sweep.
+    if (pfState.total > 0 && pfState.done >= pfState.total) pfState.running = false;
+    if (!pfState.dismissed) pfShow();
+    pfPush(data); pfProgress(pfState.done, pfState.total); pfCounts();
+    if (!pfState.running) pfScheduleHide();
     return;
   }
   if (kind === "sweep-end") {
@@ -949,7 +970,9 @@ function pfOnEvent(kind, data){
     if (typeof data.done === "number") pfState.done = data.done;
     if (typeof data.total === "number") pfState.total = data.total;
     var h = $("#pf-title"); if (h) h.textContent = "Sweep complete";
-    pfProgress(pfState.done, pfState.total); pfCounts(); pfScheduleHide();
+    pfProgress(pfState.done, pfState.total); pfCounts();
+    if (pfState.dismissed) { pfHide(); return; }
+    pfShow(); pfScheduleHide();
   }
 }
 function pfConnect(){
@@ -975,13 +998,19 @@ function pfDisconnect(){
   if (pfState.retry) { clearTimeout(pfState.retry); pfState.retry = null; }
 }
 document.addEventListener("click", function (ev) {
-  if (ev.target && ev.target.id === "pf-close") pfHide();
+  if (ev.target && ev.target.id === "pf-close") { pfState.dismissed = true; pfHide(); }
 });
 document.addEventListener("mouseenter", function (ev) {
-  if (ev.target && ev.target.id === "probe-feed") pfClearHide();
+  if (ev.target && ev.target.id === "probe-feed" && pfHoverAllowed()) { pfState.hovered = true; pfClearHide(); }
 }, true);
+document.addEventListener("pointermove", function (ev) {
+  if (ev.target && ev.target.closest && ev.target.closest("#probe-feed")) pfState.hovered = true;
+}, {capture:true, passive:true});
 document.addEventListener("mouseleave", function (ev) {
-  if (ev.target && ev.target.id === "probe-feed" && !pfState.running) pfScheduleHide();
+  if (ev.target && ev.target.id === "probe-feed") {
+    pfState.hovered = false;
+    if (!pfState.running && !pfState.dismissed) pfScheduleHide();
+  }
 }, true);
 
 /* ———————————————————————————————————————————————— modal */
@@ -1439,14 +1468,27 @@ function mountProviders(providers){
       var v = Number(inp.value);
       draft[i].dashboard_port = isFinite(v) ? Math.floor(v) : 0;
       hiddenDirty = true; saveBtn.disabled = false;
-      if (gearBtnRef) gearBtnRef.classList.toggle("is-set", !!draft[i].dashboard_port);
+      if (gearBtnRef) gearBtnRef.classList.toggle("is-set", !!(draft[i].dashboard_port || draft[i].label));
+    });
+    return inp;
+  }
+  function labelInput(p, i, gearBtnRef){
+    var inp = el("input", {class:"inp prov-label", type:"text", maxlength:"48",
+      placeholder:"Display label (blank = default)",
+      "aria-label":"Display label for " + p.name,
+      title:"Display label shown for this provider across the dashboard",
+      value: p.label || ""});
+    inp.addEventListener("input", function () {
+      draft[i].label = inp.value;
+      hiddenDirty = true; saveBtn.disabled = false;
+      if (gearBtnRef) gearBtnRef.classList.toggle("is-set", !!(draft[i].dashboard_port || draft[i].label));
     });
     return inp;
   }
   function gearBtn(p, panel){
-    var btn = el("button", {type:"button", class:"btn ghost sm prov-gear" + (p.dashboard_port ? " is-set" : ""),
-      "aria-label":"Dashboard port settings for " + p.name, "aria-expanded":"false",
-      title:"Dashboard port settings",
+    var btn = el("button", {type:"button", class:"btn ghost sm prov-gear" + ((p.dashboard_port || p.label) ? " is-set" : ""),
+      "aria-label":"Settings for " + p.name, "aria-expanded":"false",
+      title:"Label and dashboard port settings",
       onclick:function(){
         panel.hidden = !panel.hidden;
         btn.setAttribute("aria-expanded", panel.hidden ? "false" : "true");
@@ -1503,6 +1545,10 @@ function mountProviders(providers){
       var portPanel = el("div", {class:"prov-port-panel", hidden:true});
       var gear = gearBtn(p, portPanel);
       portPanel.appendChild(el("div", {class:"prov-port"},
+        el("span", {class:"small muted"}, "Label"),
+        labelInput(p, i, gear),
+        el("span", {class:"small muted"}, "shown across the dashboard")));
+      portPanel.appendChild(el("div", {class:"prov-port"},
         el("span", {class:"small muted"}, "Dashboard port override"),
         dashPortInput(p, i, gear),
         el("span", {class:"small muted"}, "blank = API port")));
@@ -1550,7 +1596,9 @@ async function saveProviders(draft, btn){
     var noProbe = draft.filter(function (p) { return p.no_probe; }).map(function (p) { return p.key; });
     var dashPorts = {};
     draft.forEach(function (p) { dashPorts[p.key] = Number(p.dashboard_port) || 0; });
-    await api("/providers", {method:"PUT", body:{order: order, hidden: hidden, no_probe: noProbe, dashboard_ports: dashPorts}});
+    var labels = {};
+    draft.forEach(function (p) { labels[p.key] = String(p.label || ""); });
+    await api("/providers", {method:"PUT", body:{order: order, hidden: hidden, no_probe: noProbe, dashboard_ports: dashPorts, labels: labels}});
     toast("Providers saved.", "success");
     renderRoute();
   } catch (err) { toast(apiErrorMessage(err), "error"); btn.disabled = false; }

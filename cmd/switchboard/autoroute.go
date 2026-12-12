@@ -149,23 +149,6 @@ func (g *gateway) autoRouteTarget(cat autoRouteCategory, minScore float64) (boar
 	return cands[0], true
 }
 
-// probeRank orders candidates by what the last check said: healthy first,
-// never-checked next, and models that recently failed last. A ranking is a
-// prediction; a failed check is evidence, so evidence wins.
-func (g *gateway) probeRank(id string) int {
-	if g.store == nil {
-		return 1
-	}
-	rec, ok := g.store.probes()[id]
-	if !ok {
-		return 1
-	}
-	if rec.OK {
-		return 0
-	}
-	return 2
-}
-
 // autoRouteCandidates lists every served model that clears the bar, best
 // first: smartest first (cooled and recently-failed models sunk below the
 // rest). Callers use the order for failover, so a quota-dead model does not
@@ -245,7 +228,9 @@ func sortRouteEntries(g *gateway, entries []boardEntry) {
 		if snap != nil && snap.models[e.Model] != nil {
 			addr = snap.models[e.Model].addr
 		}
-		h, rec := healthFrom(learned, addr, e.Model, probes)
+		// Model-level health is its best provider's: a cooled winner must
+		// not sink a model whose sibling provider is healthy.
+		h, rec := bestModelHealth(g, snap, e.Model, learned, probes, now)
 		pi := len(entries)
 		if snap != nil {
 			pi = g.providerIndex(snap, addr)

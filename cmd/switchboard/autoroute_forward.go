@@ -83,12 +83,6 @@ func (g *gateway) autoCandidates(cat autoRouteCategory, minScore float64) []rout
 	return out
 }
 
-// autoDo sends the rewritten body to one provider, copying the caller's headers
-// except the ones this hop owns.
-func (g *gateway) autoDo(r *http.Request, u *upstream, body []byte) (*http.Response, error) {
-	return g.autoDoContext(r.Context(), r, u, body)
-}
-
 func (g *gateway) autoDoContext(ctx context.Context, r *http.Request, u *upstream, body []byte) (*http.Response, error) {
 	target := u.url.String() + r.URL.RequestURI()
 	req, err := http.NewRequestWithContext(ctx, r.Method, target, bytes.NewReader(body))
@@ -129,25 +123,12 @@ func routeFailureRecordable(status int, detail string) bool {
 	case status >= 500:
 		return true
 	case status == http.StatusBadRequest, status == http.StatusUnprocessableEntity:
-		low := strings.ToLower(detail)
-		modelish := strings.Contains(low, "model")
-		switch {
-		case strings.Contains(low, "not supported"), strings.Contains(low, "unsupported"),
-			strings.Contains(low, "not found"), strings.Contains(low, "does not exist"),
-			strings.Contains(low, "no_plan"), strings.Contains(low, "model_not_found"):
-			return modelish
-		}
+		return modelishRefusal(detail)
 	}
 	return false
 }
 
-// noteRouteFailure records a real request failure as probe evidence so the next
-// auto route request skips this model. It is not a sweep: no auto-hide here.
-func (g *gateway) noteRouteFailure(id string, status int, detail string) {
-	g.setFailureProbe(id, status, detail, "auto route: ")
-}
-
-func (g *gateway) setFailureProbe(id string, status int, detail, prefix string) {
+func (g *gateway) setFailureProbe(id, addr string, status int, detail, prefix string) {
 	if g.store == nil {
 		return
 	}
@@ -158,7 +139,7 @@ func (g *gateway) setFailureProbe(id string, status int, detail, prefix string) 
 	if strings.TrimSpace(errText) == "" {
 		errText = "request failed"
 	}
-	g.store.setProbe(id, probeRecord{At: time.Now().UTC().Round(time.Second), Status: status, Error: prefix + errText})
+	g.store.setProbe(id, probeRecord{At: time.Now().UTC().Round(time.Second), Status: status, Error: prefix + errText, Addr: addr})
 }
 
 // copyRequestHeaders copies end-to-end headers, dropping hop-by-hop ones and the
@@ -175,14 +156,3 @@ func copyRequestHeaders(dst, src http.Header) {
 		}
 	}
 }
-
-// streamCopy writes the upstream response to the client, flushing as it goes so
-// SSE arrives token by token.
-func streamCopy(w http.ResponseWriter, resp *http.Response) {
-	defer resp.Body.Close()
-	copyResponseHeaders(w.Header(), resp.Header)
-	w.WriteHeader(resp.StatusCode)
-	_ = copyBody(w, resp.Body)
-}
-
-var _ = context.Background

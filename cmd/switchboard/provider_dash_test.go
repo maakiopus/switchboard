@@ -272,6 +272,80 @@ func TestDashboardTargetResolution(t *testing.T) {
 	}
 }
 
+// Provider display labels: stored trimmed, shown as the provider name
+// everywhere, cleared by an empty label; control chars and overlong labels
+// are rejected.
+func TestProvidersPutLabels(t *testing.T) {
+	g, bot, _ := testGateway(t)
+	fp := "0123456789abcdef0123456789abcdef"
+	cookies := loginOnce(t, g, bot, fp)
+
+	u := &upstream{name: "a:1", addr: "127.0.0.1:18900", port: 18900,
+		models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	snap, _, _ := buildIndex([]*upstream{u}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	put := func(body string) *httptest.ResponseRecorder {
+		return dashReq(g, http.MethodPut, "/dash/api/providers", body, cookies, fp)
+	}
+	if rec := put(`{"labels":{"127.0.0.1:18900":"  My Pool  "}}`); rec.Code != 200 {
+		t.Fatalf("put label: %d %s", rec.Code, rec.Body.String())
+	}
+	list := g.providerList()
+	if len(list) != 1 || list[0].Name != "My Pool" || list[0].Label != "My Pool" {
+		t.Fatalf("list after label = %+v", list)
+	}
+	if rec := put(`{"labels":{"127.0.0.1:18900":"` + strings.Repeat("x", 49) + `"}}`); rec.Code != 400 {
+		t.Fatalf("overlong label must be rejected: %d", rec.Code)
+	}
+	if rec := put(`{"labels":{"127.0.0.1:18900":"bad\nlabel"}}`); rec.Code != 400 {
+		t.Fatalf("control-char label must be rejected: %d", rec.Code)
+	}
+	if rec := put(`{"labels":{"127.0.0.1:9":"x"}}`); rec.Code != 400 {
+		t.Fatalf("unknown provider label must be rejected: %d", rec.Code)
+	}
+	if rec := put(`{"labels":{"127.0.0.1:18900":""}}`); rec.Code != 200 {
+		t.Fatalf("clear label: %d %s", rec.Code, rec.Body.String())
+	}
+	if list := g.providerList(); len(list) != 1 || list[0].Name != "a:1" || list[0].Label != "" {
+		t.Fatalf("list after clear = %+v, want raw name", list)
+	}
+}
+
+// Duplicate labels are rejected against stored state too, not just within
+// one payload: a later partial PUT cannot collide with an existing label.
+func TestProvidersPutLabelsDuplicateStored(t *testing.T) {
+	g, bot, _ := testGateway(t)
+	fp := "0123456789abcdef0123456789abcdef"
+	cookies := loginOnce(t, g, bot, fp)
+	mk := func(addr, name, model string) *upstream {
+		return &upstream{name: name, addr: addr, port: 18900,
+			models: []string{model}, entries: map[string]json.RawMessage{}}
+	}
+	snap, _, _ := buildIndex([]*upstream{
+		mk("127.0.0.1:18900", "a:1", "m"), mk("127.0.0.1:18901", "b:2", "n"),
+	}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	put := func(body string) *httptest.ResponseRecorder {
+		return dashReq(g, http.MethodPut, "/dash/api/providers", body, cookies, fp)
+	}
+	if rec := put(`{"labels":{"127.0.0.1:18900":"Pool"}}`); rec.Code != 200 {
+		t.Fatalf("first label: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := put(`{"labels":{"127.0.0.1:18901":"pool"}}`); rec.Code != 400 {
+		t.Fatalf("case-insensitive duplicate of stored label must be rejected: %d", rec.Code)
+	}
+	if rec := put(`{"labels":{"127.0.0.1:18901":"a:1"}}`); rec.Code != 400 {
+		t.Fatalf("label equal to another provider's raw name must be rejected: %d", rec.Code)
+	}
+	// Full-map payload where the other provider's label is cleared: its raw
+	// name still counts as taken.
+	if rec := put(`{"labels":{"127.0.0.1:18900":"b:2","127.0.0.1:18901":""}}`); rec.Code != 400 {
+		t.Fatalf("label equal to cleared provider's raw name must be rejected: %d", rec.Code)
+	}
+}
+
 func TestProvidersPutDashboardPorts(t *testing.T) {
 	g, bot, _ := testGateway(t)
 	fp := "0123456789abcdef0123456789abcdef"

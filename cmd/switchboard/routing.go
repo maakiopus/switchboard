@@ -82,6 +82,9 @@ type candHealth struct {
 	LastErr       string    `json:"last_error,omitempty"`
 	LastAt        time.Time `json:"last_at,omitempty"`
 	History       []bool    `json:"history,omitempty"` // last 30 outcomes, oldest first
+	// LastClass is the failure class that set the current cooldown, so the
+	// dashboard reason names it directly instead of re-deriving from status.
+	LastClass failClass `json:"last_class,omitempty"`
 }
 
 func (h candHealth) cooled(now time.Time) bool {
@@ -216,6 +219,7 @@ func (r *routeHealthMap) observeFailure(addr, model string, status int, errText 
 	until := now.Add(cooldownFor(cls, retryAfter, h.FailStreak))
 	if until.After(h.CooldownUntil) {
 		h.CooldownUntil = until
+		h.LastClass = cls
 	}
 	pushHistory(h, false)
 	r.attempts++
@@ -237,6 +241,22 @@ func (r *routeHealthMap) recordEvent(ev routeEvent) {
 	}
 	if ev.Action == "failover" {
 		r.failovers++
+	}
+}
+
+// prune drops learned entries outside the keep set (addr/model pairs the
+// catalog no longer carries), so vanished providers/models cannot leak
+// entries forever. Called from reindex.
+func (r *routeHealthMap) prune(keep map[string]bool) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k := range r.m {
+		if !keep[k] {
+			delete(r.m, k)
+		}
 	}
 }
 
@@ -292,21 +312,61 @@ func (r *routeHealthMap) cooledCount(now time.Time) int {
 	return n
 }
 
-// healthFor returns the learned health for one (provider, model), falling
-// back to the persisted probe record when nothing has been observed live yet.
-func (g *gateway) healthFor(addr, model string, probes map[string]probeRecord) (candHealth, *probeRecord) {
-	var learned map[string]candHealth
-	if g.router != nil {
-		learned = g.router.snapshot()
+// bestModelHealth returns the best provider's health for a model id (the
+// provider a request would actually be served by first after failover).
+// Model-level ordering/boards must not sink a model whose winner provider
+// is cooled while a sibling provider is healthy.
+func bestModelHealth(g *gateway, snap *snapshot, model string, learned map[string]candHealth, probes map[string]probeRecord, now time.Time) (candHealth, *probeRecord) {
+	if snap == nil {
+		return healthFrom(learned, "", model, probes)
 	}
-	return healthFrom(learned, addr, model, probes)
+	ups := snap.providersFor(model)
+	if len(ups) == 0 {
+		// Hidden-provider fallback mirrors probeTarget.
+		for _, u := range snap.all {
+			for _, m := range u.models {
+				if m == model {
+					ups = append(ups, u)
+					break
+				}
+			}
+		}
+	}
+	var bestH candHealth
+	var bestRec *probeRecord
+	found := false
+	for _, u := range ups {
+		h, rec := healthFrom(learned, u.addr, model, probes)
+		if !found {
+			bestH, bestRec, found = h, rec, true
+			continue
+		}
+		if c := compareCooled(h, bestH, now); c < 0 {
+			bestH, bestRec = h, rec
+			continue
+		} else if c == 0 {
+			ra, rb := evidenceRank(h, rec, rec != nil), evidenceRank(bestH, bestRec, bestRec != nil)
+			if ra < rb || (ra == rb && h.successRate() > bestH.successRate()) {
+				bestH, bestRec = h, rec
+			}
+		}
+	}
+	if !found {
+		return healthFrom(learned, "", model, probes)
+	}
+	return bestH, bestRec
 }
 
 func healthFrom(learned map[string]candHealth, addr, model string, probes map[string]probeRecord) (candHealth, *probeRecord) {
 	var rec *probeRecord
 	if r, have := probes[model]; have {
-		cp := r
-		rec = &cp
+		// A record tagged with another provider describes that provider's
+		// copy only — it must not sink (or bless) this provider's candidate.
+		// Legacy untagged records apply everywhere until the next sweep.
+		if r.Addr == "" || addr == "" || r.Addr == addr {
+			cp := r
+			rec = &cp
+		}
 	}
 	if h, ok := learned[routeKey(addr, model)]; ok {
 		return h, rec
@@ -414,6 +474,15 @@ func (c failClass) String() string {
 	}
 }
 
+// recordableFailure reports whether a failed outcome is evidence about the
+// candidate at all (its classifier is not terminal-client-error). Shared by
+// probe outcomes, real-traffic probe writes, and learned-health updates so
+// the three ledgers gate identically — including 402 quota and the
+// transient 408/409/412/416 classes the classifier assigns.
+func recordableFailure(status int, detail string) bool {
+	return classifyFailure(status, detail, 0) != failTerminal
+}
+
 // classifyFailure decides whether an upstream answer is evidence about that
 // candidate (fail over, cool down) or about the caller's request (return the
 // response verbatim, try nothing else).
@@ -452,7 +521,7 @@ func modelishRefusal(detail string) bool {
 	if !strings.Contains(low, "model") {
 		return false
 	}
-	for _, tok := range []string{"not supported", "unsupported", "not found", "does not exist", "no_plan", "model_not_found"} {
+	for _, tok := range []string{"not supported", "unsupported", "not found", "does not exist", "no_plan", "model_not_found", "not available", "unavailable"} {
 		if strings.Contains(low, tok) {
 			return true
 		}
@@ -474,19 +543,29 @@ func backoff(base, cap time.Duration, streak int) time.Duration {
 func cooldownFor(cls failClass, retryAfter time.Duration, streak int) time.Duration {
 	switch cls {
 	case failQuota:
-		if retryAfter > 0 {
+		// Retry-After is a floor, not the whole story: repeated 429s with a
+		// short header must still escalate with the streak.
+		d := backoff(30*time.Second, 15*time.Minute, streak)
+		if retryAfter > d {
 			if retryAfter > 24*time.Hour {
 				return 24 * time.Hour
 			}
 			return retryAfter
 		}
-		return backoff(30*time.Second, 15*time.Minute, streak)
+		return d
 	case failAuth:
 		return backoff(5*time.Minute, 30*time.Minute, streak)
 	case failModelGone:
 		return backoff(15*time.Minute, time.Hour, streak)
 	case failTransient:
-		return backoff(10*time.Second, 5*time.Minute, streak)
+		d := backoff(10*time.Second, 5*time.Minute, streak)
+		if retryAfter > d {
+			if retryAfter > 15*time.Minute {
+				return 15 * time.Minute
+			}
+			return retryAfter
+		}
+		return d
 	default:
 		return 0
 	}
@@ -637,8 +716,11 @@ func candidateReason(c routeCandidate, h candHealth, rec *probeRecord, now time.
 }
 
 func failClassName(h candHealth) string {
-	// The class is not persisted on the health record; name it from the last
-	// status so the Routing page stays honest after a restart.
+	// Extension-set class wins; the status-derived name is only a fallback
+	// for health synthesized from probe records (which carry no class).
+	if h.LastClass != failTerminal {
+		return h.LastClass.String()
+	}
 	switch h.LastStatus {
 	case 402, 429:
 		return "quota"
@@ -777,7 +859,7 @@ func (g *gateway) attemptOnce(w http.ResponseWriter, r *http.Request, pk bodyPee
 			_, _ = w.Write(snippet)
 			_ = copyBody(w, resp.Body)
 			resp.Body.Close()
-			g.router.recordEvent(routeEvent{Model: cand.Model, Provider: u.name, Addr: u.addr, Status: resp.StatusCode, Error: probeErrText(string(snippet)), Action: "terminal"})
+			g.router.recordEvent(routeEvent{Model: cand.Model, Provider: g.providerLabelName(u), Addr: u.addr, Status: resp.StatusCode, Error: probeErrText(string(snippet)), Action: "terminal"})
 			return true, ""
 		}
 		resp.Body.Close()
@@ -831,7 +913,7 @@ func (g *gateway) attemptBuffered(w http.ResponseWriter, r *http.Request, pk bod
 	}
 	elapsed := time.Since(started)
 	g.recordAttemptSuccess(cand, elapsed, resp.StatusCode, elapsed)
-	logRouteServed(kind, cand, resp.StatusCode)
+	g.logRouteServed(kind, cand, resp.StatusCode)
 	return true, ""
 }
 
@@ -876,22 +958,22 @@ func (g *gateway) attemptStream(w http.ResponseWriter, r *http.Request, pk bodyP
 		// The client already has a partial answer; this cannot fail over, but
 		// the next request should start somewhere else.
 		g.recordAttemptFailure(cand, 0, "stream broke mid-answer: "+copyErr.Error(), 0, failTransient, total, true, kind)
-		log.Printf("route %s: %s via %s stream broke after commit: %v", kind, cand.Model, cand.Up.name, copyErr)
+		log.Printf("route %s: %s via %s stream broke after commit: %v", kind, cand.Model, g.providerLabelName(cand.Up), copyErr)
 		return true, ""
 	}
 	g.recordAttemptSuccess(cand, firstElapsed, resp.StatusCode, total)
-	logRouteServed(kind, cand, resp.StatusCode)
+	g.logRouteServed(kind, cand, resp.StatusCode)
 	return true, ""
 }
 
-func logRouteServed(kind string, cand routeCandidate, status int) {
-	log.Printf("route %s: served %s via %s (HTTP %d)", kind, cand.Model, cand.Up.name, status)
+func (g *gateway) logRouteServed(kind string, cand routeCandidate, status int) {
+	log.Printf("route %s: served %s via %s (HTTP %d)", kind, cand.Model, g.providerLabelName(cand.Up), status)
 }
 
 func (g *gateway) markStatusWriter(w http.ResponseWriter, cand routeCandidate) {
 	if sw, ok := w.(*statusWriter); ok {
 		sw.model = cand.Model
-		sw.upstream = cand.Up.name
+		sw.upstream = g.providerLabelName(cand.Up)
 	}
 }
 
@@ -903,7 +985,7 @@ func (g *gateway) recordAttemptSuccess(cand routeCandidate, latency time.Duratio
 		}
 		g.router.observeSuccess(cand.Up.addr, cand.Model, ms)
 	}
-	g.noteRequestOutcome(cand.Model, status, total.Milliseconds(), "")
+	g.noteRequestOutcome(cand.Model, cand.Up.addr, status, total.Milliseconds(), "")
 }
 
 func (g *gateway) recordAttemptFailure(cand routeCandidate, status int, detail string, retryAfter time.Duration, cls failClass, latency time.Duration, last bool, kind string) {
@@ -912,21 +994,23 @@ func (g *gateway) recordAttemptFailure(cand routeCandidate, status int, detail s
 	if last {
 		action = "exhausted"
 	}
+	display := g.providerLabelName(cand.Up)
 	if g.router != nil {
 		g.router.observeFailure(cand.Up.addr, cand.Model, status, detail, cls, retryAfter)
-		g.router.recordEvent(routeEvent{Model: cand.Model, Provider: cand.Up.name, Addr: cand.Up.addr, Status: status, Error: probeErrText(detail), Action: action})
+		g.router.recordEvent(routeEvent{Model: cand.Model, Provider: display, Addr: cand.Up.addr, Status: status, Error: probeErrText(detail), Action: action})
 	}
-	log.Printf("route %s: %s via %s failed (%s, %s), %s", kind, cand.Model, cand.Up.name, cls, probeErrText(detail), action)
+	log.Printf("route %s: %s via %s failed (%s, %s), %s", kind, cand.Model, display, cls, probeErrText(detail), action)
 	// Persisted probe evidence (model-keyed, as before) so the dashboard and
-	// probeRank see real-traffic failures too.
-	if status == 0 || routeFailureRecordable(status, detail) {
-		g.noteRequestFailure(cand.Model, status, detail)
+	// probe records see real-traffic failures too.
+	if recordableFailure(status, detail) {
+		g.noteRequestFailure(cand.Model, cand.Up.addr, status, detail)
 	}
 }
 
-// noteRequestFailure is noteRouteFailure without the auto-route prefix.
-func (g *gateway) noteRequestFailure(id string, status int, detail string) {
-	g.setFailureProbe(id, status, detail, "request: ")
+// noteRequestFailure records a real request failure as probe evidence for
+// the serving provider, so the next request can sink that candidate.
+func (g *gateway) noteRequestFailure(id, addr string, status int, detail string) {
+	g.setFailureProbe(id, addr, status, detail, "request: ")
 }
 
 // readUntilMeaningful buffers stream bytes until a content-bearing chunk
@@ -1137,9 +1221,20 @@ func candidateState(h candHealth, rec *probeRecord, now time.Time) string {
 	}
 }
 
-func (g *gateway) candidateOut(c routeCandidate, h candHealth, rec *probeRecord, now time.Time) map[string]any {
+// providerLabelName resolves an upstream's display name (operator label or
+// its own name) for logs and failover events.
+func (g *gateway) providerLabelName(u *upstream) string {
+	if g.store != nil {
+		if p, ok := g.store.providerPrefs()[u.addr]; ok && p.Label != "" {
+			return p.Label
+		}
+	}
+	return u.name
+}
+
+func (g *gateway) candidateOut(c routeCandidate, h candHealth, rec *probeRecord, now time.Time, providerName string) map[string]any {
 	out := map[string]any{
-		"model": c.Model, "provider": c.Up.name, "addr": c.Up.addr,
+		"model": c.Model, "provider": providerName, "addr": c.Up.addr,
 		"tier": c.Tier, "provider_idx": c.ProviderIdx, "score": c.Score,
 		"reason": c.Reason, "state": candidateState(h, rec, now),
 		"successes": h.Successes, "failures": h.Failures,
@@ -1150,7 +1245,7 @@ func (g *gateway) candidateOut(c routeCandidate, h candHealth, rec *probeRecord,
 	if h.total() > 0 {
 		out["success_rate"] = h.successRate()
 	}
-	if !h.CooldownUntil.IsZero() {
+	if h.cooled(now) {
 		out["cooldown_until"] = h.CooldownUntil
 		out["cooldown_ms"] = h.CooldownUntil.Sub(now).Milliseconds()
 	}
@@ -1170,13 +1265,17 @@ func (g *gateway) candidateRows(cands []routeCandidate) []map[string]any {
 	if g.router != nil {
 		learned = g.router.snapshot()
 	}
+	prefs := map[string]providerPref{}
+	if g.store != nil {
+		prefs = g.store.providerPrefs()
+	}
 	out := make([]map[string]any, 0, len(cands))
 	for _, c := range cands {
 		h, rec := healthFrom(learned, c.Up.addr, c.Model, probes)
 		if c.Reason == "" {
 			c.Reason = candidateReason(c, h, rec, now)
 		}
-		out = append(out, g.candidateOut(c, h, rec, now))
+		out = append(out, g.candidateOut(c, h, rec, now, providerDisplayName(c.Up.name, prefs[c.Up.addr].Label)))
 	}
 	return out
 }

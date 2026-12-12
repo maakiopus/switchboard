@@ -1624,7 +1624,7 @@ func (g *gateway) serveRankings(w http.ResponseWriter, r *http.Request, start ti
 // buildRankings is the shared core behind /v1/rankings and the dashboard.
 // It returns a non-zero status and message instead of writing a response.
 // annotateBoardHealth fills each entry's learned routing health (state,
-// EWMA latency, cooldown remaining) from the winner provider's health record,
+// EWMA latency, cooldown remaining) from its best provider's health record,
 // falling back to the persisted probe record.
 func annotateBoardHealth(g *gateway, boards []board, snap *snapshot) {
 	probes := g.probeMap()
@@ -1636,11 +1636,10 @@ func annotateBoardHealth(g *gateway, boards []board, snap *snapshot) {
 	for i := range boards {
 		for j := range boards[i].Entries {
 			e := &boards[i].Entries[j]
-			addr := ""
-			if snap != nil && snap.models[e.Model] != nil {
-				addr = snap.models[e.Model].addr
-			}
-			h, rec := healthFrom(learned, addr, e.Model, probes)
+			// Best provider's health, matching auto-route ordering: a cooled
+			// winner provider must not mark the model failed while a sibling
+			// provider is healthy.
+			h, rec := bestModelHealth(g, snap, e.Model, learned, probes, now)
 			e.State = candidateState(h, rec, now)
 			if h.EWMAms > 0 {
 				e.LatencyMS = int64(h.EWMAms)

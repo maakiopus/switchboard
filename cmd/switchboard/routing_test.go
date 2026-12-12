@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -81,8 +82,16 @@ func TestParseRetryAfter(t *testing.T) {
 }
 
 func TestCooldownFor(t *testing.T) {
-	if d := cooldownFor(failQuota, 42*time.Second, 5); d != 42*time.Second {
-		t.Errorf("retry-after should win, got %v", d)
+	// Retry-After is a floor: it wins when longer than the streak backoff,
+	// and the backoff wins once the streak escalates past it.
+	if d := cooldownFor(failQuota, 42*time.Second, 1); d != 42*time.Second {
+		t.Errorf("retry-after floor should win at streak 1, got %v", d)
+	}
+	if d := cooldownFor(failQuota, 42*time.Second, 5); d != 8*time.Minute {
+		t.Errorf("backoff should win at streak 5, got %v", d)
+	}
+	if d := cooldownFor(failTransient, 90*time.Second, 1); d != 90*time.Second {
+		t.Errorf("transient retry-after should win at streak 1, got %v", d)
 	}
 	if d := cooldownFor(failQuota, 72*time.Hour, 1); d != 24*time.Hour {
 		t.Errorf("retry-after cap = %v", d)
@@ -415,6 +424,183 @@ func TestSortRouteEntriesSmartFirst(t *testing.T) {
 	want := []string{"smart-unproven", "mediocre-healthy", "failed-smart", "cooled-smart"}
 	if strings.Join(order, ",") != strings.Join(want, ",") {
 		t.Fatalf("order = %v, want %v", order, want)
+	}
+}
+
+// Candidate rows show the operator's provider label when one is set.
+func TestCandidateRowsShowProviderLabel(t *testing.T) {
+	g, _, _ := testGateway(t)
+	u := &upstream{name: "raw-name", addr: "127.0.0.1:18900", port: 18900,
+		models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	snap, _, _ := buildIndex([]*upstream{u}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+	g.store.setProviderLabels(map[string]string{"127.0.0.1:18900": "My Pool"})
+
+	rows := g.candidateRows([]routeCandidate{{Model: "m", Up: u}})
+	if len(rows) != 1 || rows[0]["provider"] != "My Pool" || rows[0]["addr"] != "127.0.0.1:18900" {
+		t.Fatalf("rows = %+v, want provider=My Pool addr=127.0.0.1:18900", rows)
+	}
+	if got := g.providerLabelName(u); got != "My Pool" {
+		t.Fatalf("providerLabelName = %q, want My Pool", got)
+	}
+}
+
+// A probe record tagged with one provider must not sink (or bless) a
+// sibling provider's candidate for the same model.
+func TestHealthFromTaggedProbeGate(t *testing.T) {
+	probes := map[string]probeRecord{
+		"m": {OK: false, Status: 500, Error: "boom", Addr: "127.0.0.1:1"},
+	}
+	h, rec := healthFrom(map[string]candHealth{}, "127.0.0.1:2", "m", probes)
+	if rec != nil || h.FailStreak != 0 {
+		t.Fatalf("sibling got tagged failure: rec=%+v h=%+v", rec, h)
+	}
+	h, rec = healthFrom(map[string]candHealth{}, "127.0.0.1:1", "m", probes)
+	if rec == nil || h.FailStreak != 1 {
+		t.Fatalf("owner provider missed its record: rec=%+v h=%+v", rec, h)
+	}
+	// Legacy untagged records still apply everywhere.
+	probes["m"] = probeRecord{OK: false, Status: 500}
+	if h, rec := healthFrom(map[string]candHealth{}, "127.0.0.1:2", "m", probes); rec == nil || h.FailStreak != 1 {
+		t.Fatalf("legacy untagged record should apply: rec=%+v h=%+v", rec, h)
+	}
+}
+
+// Model-level health is the best provider's: a cooled winner must not sink
+// a model whose sibling provider is healthy.
+func TestBestModelHealthSibling(t *testing.T) {
+	g, _, _ := testGateway(t)
+	winner := &upstream{name: "w", addr: "127.0.0.1:19101", models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	sibling := &upstream{name: "s", addr: "127.0.0.1:19102", models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	snap, _, _ := buildIndex([]*upstream{winner, sibling}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	g.router.observeFailure(winner.addr, "m", 429, "quota", failQuota, 0)
+	for i := 0; i < 3; i++ {
+		g.router.observeSuccess(sibling.addr, "m", 100)
+	}
+	h, _ := bestModelHealth(g, snap, "m", g.router.snapshot(), g.probeMap(), time.Now())
+	if h.cooled(time.Now()) || h.Successes == 0 {
+		t.Fatalf("best health = %+v, want sibling's healthy record", h)
+	}
+}
+
+// Probing fails over across providers: a dead winner copy must not fail the
+// check (or hide the model) when a sibling copy answers.
+func TestProbeAnyProviderFailover(t *testing.T) {
+	g, _, _ := testGateway(t)
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+		io.WriteString(w, `{"error":{"message":"boom"}}`)
+	}))
+	defer dead.Close()
+	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"choices":[{"message":{"content":"hi"}}]}`)
+	}))
+	defer live.Close()
+
+	mk := func(name, srv string) *upstream {
+		u := &upstream{name: name, addr: name, url: mustURL(t, srv),
+			models: []string{"m"}, entries: map[string]json.RawMessage{}}
+		return u
+	}
+	uDead := mk("127.0.0.1:19201", dead.URL)
+	uLive := mk("127.0.0.1:19202", live.URL)
+	snap, _, _ := buildIndex([]*upstream{uDead, uLive}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	rec := g.probeAnyProvider(context.Background(), "m")
+	if !rec.OK || rec.Addr != uLive.addr {
+		t.Fatalf("rec = %+v, want OK from live sibling %s", rec, uLive.addr)
+	}
+	// noteProbeOutcome feeds the answering provider's learned health.
+	g.noteProbeOutcome("m", rec)
+	h, _ := healthFrom(g.router.snapshot(), uLive.addr, "m", nil)
+	if h.Successes != 1 {
+		t.Fatalf("learned successes after probe = %d, want 1", h.Successes)
+	}
+}
+
+// A pinned per-provider sweep must never auto-hide a model: its failure
+// describes one provider's copy only, even when a sibling copy is healthy.
+func TestPinnedSweepDoesNotAutoHide(t *testing.T) {
+	g, _, _ := testGateway(t)
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+		io.WriteString(w, `{"error":{"message":"boom"}}`)
+	}))
+	defer dead.Close()
+	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"choices":[{"message":{"content":"hi"}}]}`)
+	}))
+	defer live.Close()
+	mk := func(addr, srv string) *upstream {
+		return &upstream{name: addr, addr: addr, url: mustURL(t, srv),
+			models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	}
+	uDead := mk("127.0.0.1:19301", dead.URL)
+	uLive := mk("127.0.0.1:19302", live.URL)
+	snap, _, _ := buildIndex([]*upstream{uDead, uLive}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	if !g.checker.startProvider(uDead.addr, []string{"m"}) {
+		t.Fatal("pinned sweep did not start")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		running, _, _, _, _ := g.checker.busy()
+		if !running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("pinned sweep never finished")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if reason := g.store.hideReason("m"); reason != "" {
+		t.Fatalf("pinned dead-copy failure hid the model (reason=%q), want served", reason)
+	}
+	rec := g.store.probes()["m"]
+	if rec.OK || rec.Addr != uDead.addr {
+		t.Fatalf("probe rec = %+v, want failed rec tagged %s", rec, uDead.addr)
+	}
+}
+
+// A 402 quota probe outcome cools the (provider, model) candidate in
+// learned health, even though quota never auto-hides.
+func TestNoteProbeOutcome402Cools(t *testing.T) {
+	g, _, _ := testGateway(t)
+	g.noteProbeOutcome("m", probeRecord{OK: false, Status: 402, Error: "HTTP 402: payment required", Addr: "127.0.0.1:19401"})
+	h, _ := healthFrom(g.router.snapshot(), "127.0.0.1:19401", "m", nil)
+	if !h.cooled(time.Now()) {
+		t.Fatalf("402 probe did not cool candidate: %+v", h)
+	}
+}
+
+// Prune safety: a cycle missing a previously-seen provider (or with it
+// suddenly model-empty) must not prune evidence.
+func TestPruneCompleteGuard(t *testing.T) {
+	mk := func(addr string, models ...string) *upstream {
+		return &upstream{name: addr, addr: addr, models: models}
+	}
+	prev := &snapshot{all: []*upstream{mk("a:1", "m"), mk("b:2", "n")}}
+	same := &snapshot{all: []*upstream{mk("a:1", "m"), mk("b:2", "n")}}
+	missing := &snapshot{all: []*upstream{mk("a:1", "m")}}
+	emptied := &snapshot{all: []*upstream{mk("a:1", "m"), mk("b:2")}}
+	if !pruneComplete(prev, same) {
+		t.Fatal("identical cycle should prune")
+	}
+	if pruneComplete(prev, missing) {
+		t.Fatal("missing provider cycle must not prune")
+	}
+	if pruneComplete(prev, emptied) {
+		t.Fatal("suddenly-empty provider cycle must not prune")
+	}
+	if pruneComplete(nil, same) {
+		t.Fatal("first index must not prune")
+	}
+	if pruneComplete(&snapshot{}, same) {
+		t.Fatal("empty previous snapshot (boot) must not prune")
 	}
 }
 

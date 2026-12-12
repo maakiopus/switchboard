@@ -1080,18 +1080,18 @@ func TestProbeChecksCounterAndRequestEvidence(t *testing.T) {
 
 	// Real traffic is evidence too: a failed request marks the model, a served
 	// one keeps the streak alive.
-	g.noteRequestOutcome("m1", 502, 30, "bad gateway")
+	g.noteRequestOutcome("m1", "127.0.0.1:1", 502, 30, "bad gateway")
 	if r := g.store.probes()["m1"]; r.OK || r.Error == "" || r.Checks != 4 {
 		t.Fatalf("request failure not recorded: %+v", r)
 	}
-	g.noteRequestOutcome("m1", 200, 12, "")
+	g.noteRequestOutcome("m1", "127.0.0.1:1", 200, 12, "")
 	if r := g.store.probes()["m1"]; !r.OK || r.Checks != 5 {
 		t.Fatalf("request success not recorded: %+v", r)
 	}
 	// Auto model ids are resolved before proxying; they are not observations of
 	// a real catalog model and must not be recorded.
 	before := g.store.probes()["m1"].Checks
-	g.noteRequestOutcome("auto:coding", 200, 5, "")
+	g.noteRequestOutcome("auto:coding", "127.0.0.1:1", 200, 5, "")
 	if after := g.store.probes()["m1"].Checks; after != before {
 		t.Fatalf("auto id leaked into probe evidence")
 	}
