@@ -267,10 +267,12 @@ func TestDashAutoRoutesAPI(t *testing.T) {
 	}
 }
 
-func TestAutoRouteCandidatesPreferHealthy(t *testing.T) {
+func TestAutoRouteCandidatesPreferSmart(t *testing.T) {
 	g, _, _ := routeGateway(t)
 	cat, _ := autoRouteCategoryByKey("coding")
-	// The strongest model just failed a check; a weaker healthy one should lead.
+	// The strongest model just failed a check: it sinks below the rest, but
+	// among the non-failed, score decides — unproven blunt (30) beats
+	// probe-proven dull (10).
 	g.store.setProbe("sharp-free", probeRecord{At: time.Now(), Status: 429, Error: "quota"})
 	g.store.setProbe("dull-free", probeRecord{At: time.Now(), OK: true, MS: 10})
 
@@ -278,8 +280,11 @@ func TestAutoRouteCandidatesPreferHealthy(t *testing.T) {
 	if len(all) != 3 {
 		t.Fatalf("candidates = %d", len(all))
 	}
-	if all[0].Model != "dull-free" {
-		t.Errorf("first candidate = %s, want dull-free (healthy)", all[0].Model)
+	if all[0].Model != "blunt-free" {
+		t.Errorf("first candidate = %s, want blunt-free (smartest non-failed)", all[0].Model)
+	}
+	if all[1].Model != "dull-free" {
+		t.Errorf("second candidate = %s, want dull-free", all[1].Model)
 	}
 	if all[len(all)-1].Model != "sharp-free" {
 		t.Errorf("failed model should be last, got %s", all[len(all)-1].Model)

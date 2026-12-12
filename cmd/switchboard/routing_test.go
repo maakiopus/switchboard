@@ -377,6 +377,47 @@ func TestSortCandidatesPermutation(t *testing.T) {
 	}
 }
 
+// Auto routes prefer smarter models first: within a tier, score decides
+// unless a candidate is cooled or recently failed. An unproven smart model
+// beats a probe-proven mediocre one; a failed probe sinks a smart model
+// below both; cooldown sinks everything.
+func TestSortRouteEntriesSmartFirst(t *testing.T) {
+	g, _, _ := testGateway(t)
+	mkUp := func(port, model string) *upstream {
+		return &upstream{name: model + ":p", addr: "127.0.0.1:" + port,
+			models: []string{model}, entries: map[string]json.RawMessage{}}
+	}
+	ups := []*upstream{
+		mkUp("19101", "smart-unproven"), mkUp("19102", "mediocre-healthy"),
+		mkUp("19103", "failed-smart"), mkUp("19104", "cooled-smart"),
+	}
+	snap, _, _ := buildIndex(ups, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	// mediocre-healthy: passing probe. failed-smart: failing probe.
+	// smart-unproven: no evidence at all. cooled-smart: router quota failure.
+	g.store.setProbe("mediocre-healthy", probeRecord{At: time.Now(), OK: true, MS: 100, Checks: 3})
+	g.store.setProbe("failed-smart", probeRecord{At: time.Now(), Status: 500, Error: "boom"})
+	g.router.observeFailure("127.0.0.1:19104", "cooled-smart", 429, "quota", failQuota, 0)
+
+	entries := []boardEntry{
+		{Model: "mediocre-healthy", Score: 40},
+		{Model: "cooled-smart", Score: 99},
+		{Model: "failed-smart", Score: 95},
+		{Model: "smart-unproven", Score: 90},
+	}
+	sortRouteEntries(g, entries)
+
+	var order []string
+	for _, e := range entries {
+		order = append(order, e.Model)
+	}
+	want := []string{"smart-unproven", "mediocre-healthy", "failed-smart", "cooled-smart"}
+	if strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("order = %v, want %v", order, want)
+	}
+}
+
 // A buffered (non-stream) response whose body completes after the
 // first-token budget must still succeed: headers are the commit point, the
 // timer must not become a total-duration deadline.

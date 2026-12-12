@@ -40,7 +40,7 @@ Mental model:
 | `cmd/switchboard/autoroute.go` | per-category route config, candidate ordering, `auto:<cat>` model ids, `/v1/rankings/route` |
 | `cmd/switchboard/autoroute_forward.go` | auto-route inference wrapper (route checks, tier expansion to (model, provider) candidates), stream copy, failure evidence |
 | `cmd/switchboard/provider_dash.go` | embedded provider dashboards: `/dash/provider-dash/<addr>/…` reverse proxy (dash-auth, passthrough provider login, cookie stripping), HTML/JS absolute-path rewriting to the `/llm/dash/provider-dash/…` prefix, frame-blocker stripping; per-provider dashboard port override (`providerPref.DashboardPort`, 0 = API port, no probing) |
-| `cmd/switchboard/routing.go` | heuristic attempt engine: candidate ordering (cooldown → evidence → success rate → EWMA latency → score/provider), pre-commit failover for explicit same-id and auto routes, failure classification + cooldowns, in-memory per-(provider, model) health, `/dash/api/routing` |
+| `cmd/switchboard/routing.go` | heuristic attempt engine: candidate ordering (explicit: cooldown → evidence → success rate → EWMA latency → score/provider; auto routes smart-first within tier — see autoroute.go), pre-commit failover for explicit same-id and auto routes, failure classification + cooldowns, in-memory per-(provider, model) health, `/dash/api/routing` |
 | `cmd/switchboard/probe.go` | scheduler, probe execution, auto-hide/restore, per-provider opt-out, real-request evidence |
 | `*_test.go` | unit/integration tests; run them all |
 | `Containerfile` | two-stage build; **explicit COPY list** — see gotchas |
@@ -165,10 +165,12 @@ itself is NOT persisted — it is probed on start and every 5 min.
   the UI.
 - Hidden is by model id (all providers); a hidden model is absent from
   `/v1/models`, routing, rankings and auto routes.
-- `auto:<category>` is resolved in `autoroute_forward.go`: candidates are
-  ordered by learned per-(provider, model) health (cooldown → evidence →
-  smoothed success rate → EWMA latency → score/provider order, `routing.go`),
-  and the request walks **every** candidate (each model's providers together):
+- `auto:<category>` is resolved in `autoroute_forward.go`: within a tier,
+  models order smart-first (cooldown last, recently-failed sunk, then AA
+  score → smoothed success rate → EWMA latency → provider order,
+  `sortRouteEntries` in `autoroute.go`); per-model providers keep the
+  health-first order, and the request walks **every** candidate (each
+  model's providers together):
   above the cutoff first, then scored below it, then unscored served models.
   Explicit model ids fail over only across providers serving the same id —
   never a substitute model. Failover happens only pre-commit (transport error,

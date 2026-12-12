@@ -623,11 +623,13 @@ and proxied through the shared heuristic attempt engine (`routing.go`). The
 same engine serves explicit model ids: a known model fails over across every
 provider serving that id (same model only — never a substitute model), while
 auto routes walk (model, provider) candidates in tiers — above the cutoff,
-then scored below it, then unscored served models. Within a tier, candidates
-order by learned health per (provider, model): cooled-down last, then recent
-evidence (healthy → unproven → failed), smoothed success rate, EWMA latency,
-then AA score and provider (merge) order. Every candidate's row on the Routing
-page shows that reasoning.
+then scored below it, then unscored served models. Within a tier, auto-route
+models order smart-first: cooled-down last, recently-failed evidence sunk,
+then AA score descending, smoothed success rate, EWMA latency, and provider
+(merge) order — an unproven smart model beats a proven mediocre one, and
+failover absorbs attempts that turn out dead. (Explicit same-model requests
+keep health-first provider ordering; score is identical there.) Every
+candidate's row on the Routing page shows that reasoning.
 
 Failover happens only before the response is committed to the client:
 transport errors, recordable non-2xx answers, empty streams, and streams with

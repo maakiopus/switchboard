@@ -21,12 +21,15 @@ in it, so there is no build step and no runtime dependency to install.
   embeddings over providers found by local port scan or configured
   explicitly (`url|key` upstream specs).
 - Routes around failures before they reach the client: explicit requests
-  fail over across providers serving the same model id; `auto:<category>`
-  requests walk ranked candidates. Ordering follows learned per-provider
-  health — cooldowns, probe evidence, success rate, latency — then score.
+  fail over across providers serving the same model id, ordered by learned
+  per-provider health — cooldowns, probe evidence, success rate, latency.
+  `auto:<category>` requests walk ranked candidates smart-first within each
+  tier (above the cutoff, then scored below it, then unscored): cooled and
+  recently-failed models sink, then AA score decides, so an unproven smart
+  model beats a proven mediocre one and failover absorbs dead attempts.
   Client errors (400/422 about your request body) pass through untouched.
 - Publishes Artificial Analysis rankings and resolves `auto:<category>` to
-  the best healthy model above your cutoff (falling back below it, then to
+  the smartest available model above your cutoff (falling back below it, then to
   unscored models, rather than failing on a score).
 - Probes models functionally on a schedule (and on demand, per model or per
   provider), auto-hiding failures and restoring recoveries.

@@ -166,9 +166,10 @@ func (g *gateway) probeRank(id string) int {
 	return 2
 }
 
-// autoRouteCandidates lists every served model that clears the bar, best first:
-// healthy, then unproven, then recently failed (as a last resort). Callers use
-// the order for failover, so a quota-dead model does not strand the request.
+// autoRouteCandidates lists every served model that clears the bar, best
+// first: smartest first (cooled and recently-failed models sunk below the
+// rest). Callers use the order for failover, so a quota-dead model does not
+// strand the request — the walk simply continues to the next candidate.
 func (g *gateway) autoRouteCandidates(cat autoRouteCategory, minScore float64) []boardEntry {
 	all := g.autoRouteBoardEntries(cat)
 	out := make([]boardEntry, 0, len(all))
@@ -214,9 +215,13 @@ func (g *gateway) autoRouteBoardEntries(cat autoRouteCategory) []boardEntry {
 	return out
 }
 
-// sortRouteEntries orders board entries by learned health first (cooldown,
-// evidence, success rate, latency — see routing.go), then AA score, then
-// provider order. A ranking predicts; observed behaviour decides.
+// sortRouteEntries orders board entries smart-first within a tier: cooled
+// candidates last, recently-failed evidence sunk below the rest, then AA
+// score descending, then smoothed success rate, EWMA latency, and provider
+// (merge) order. Proven-vs-unproven no longer outranks score — a smart
+// model with no track record beats a proven mediocre one, and failover
+// absorbs the attempts that turn out dead. Explicit same-id requests keep
+// the health-first order in sortCandidates (score is identical there).
 func sortRouteEntries(g *gateway, entries []boardEntry) {
 	snap := g.snap.Load()
 	probes := g.probeMap()
@@ -249,11 +254,17 @@ func sortRouteEntries(g *gateway, entries []boardEntry) {
 	}
 	sort.SliceStable(decorated, func(i, j int) bool {
 		a, b := decorated[i], decorated[j]
-		if c := compareHealth(a.h, b.h, a.rec, b.rec, now); c != 0 {
+		if c := compareCooled(a.h, b.h, now); c != 0 {
+			return c < 0
+		}
+		if c := compareFailedEvidence(a.h, b.h, a.rec, b.rec); c != 0 {
 			return c < 0
 		}
 		if a.e.Score != b.e.Score {
 			return a.e.Score > b.e.Score
+		}
+		if c := compareSuccessLatency(a.h, b.h); c != 0 {
+			return c < 0
 		}
 		if a.provIdx != b.provIdx {
 			return a.provIdx < b.provIdx

@@ -329,21 +329,31 @@ func healthFrom(learned map[string]candHealth, addr, model string, probes map[st
 
 // compareHealth orders two candidates by learned health only: cooled last,
 // then evidence, smoothed success rate, then EWMA latency. Returns -1/0/1.
-func compareHealth(a, b candHealth, aRec *probeRecord, bRec *probeRecord, now time.Time) int {
+func compareCooled(a, b candHealth, now time.Time) int {
 	switch {
-	case a.cooled(now) != b.cooled(now):
-		if a.cooled(now) {
-			return 1
-		}
+	case a.cooled(now) && !b.cooled(now):
+		return 1
+	case !a.cooled(now) && b.cooled(now):
 		return -1
 	}
-	ra, rb := evidenceRank(a, aRec, aRec != nil), evidenceRank(b, bRec, bRec != nil)
-	if ra != rb {
-		if ra < rb {
-			return -1
-		}
+	return 0
+}
+
+// compareFailedEvidence sinks only the recently-failed evidence class (2).
+// Auto routes use it so score — not proven-vs-unproven — separates the rest.
+func compareFailedEvidence(a, b candHealth, aRec *probeRecord, bRec *probeRecord) int {
+	fa := evidenceRank(a, aRec, aRec != nil) == 2
+	fb := evidenceRank(b, bRec, bRec != nil) == 2
+	switch {
+	case fa && !fb:
 		return 1
+	case !fa && fb:
+		return -1
 	}
+	return 0
+}
+
+func compareSuccessLatency(a, b candHealth) int {
 	if d := a.successRate() - b.successRate(); d > 1e-9 {
 		return -1
 	} else if d < -1e-9 {
@@ -361,6 +371,20 @@ func compareHealth(a, b candHealth, aRec *probeRecord, bRec *probeRecord, now ti
 		return 1
 	}
 	return 0
+}
+
+func compareHealth(a, b candHealth, aRec *probeRecord, bRec *probeRecord, now time.Time) int {
+	if c := compareCooled(a, b, now); c != 0 {
+		return c
+	}
+	ra, rb := evidenceRank(a, aRec, aRec != nil), evidenceRank(b, bRec, bRec != nil)
+	if ra != rb {
+		if ra < rb {
+			return -1
+		}
+		return 1
+	}
+	return compareSuccessLatency(a, b)
 }
 
 // ---------------------------------------------------------------- failure classes
