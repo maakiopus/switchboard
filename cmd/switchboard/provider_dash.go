@@ -215,6 +215,7 @@ func (g *gateway) handleProviderDash(w http.ResponseWriter, r *http.Request) {
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			rewriteProviderCookies(resp, prefix)
+			rewriteRedirectLocation(resp, prefix)
 			rewriteDashboardResponse(resp, prefix)
 			return nil
 		},
@@ -306,7 +307,11 @@ func rewriteProviderCookies(resp *http.Response, prefix string) {
 // hash for the history shim to script-src, preserving every other provider
 // directive verbatim.
 func synthesizedCSP(existing, prefix string) string {
-	sum := sha256.Sum256([]byte(historyShimScript(prefix)))
+	// CSP hashes cover the script CONTENT only (between the tags), never the
+	// <script> tags themselves — hashing the whole shim string produces a
+	// hash no browser can match, and the shim is silently blocked.
+	inner := strings.TrimSuffix(strings.TrimPrefix(historyShimScript(prefix), "<script>"), "</script>")
+	sum := sha256.Sum256([]byte(inner))
 	hash := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 	if strings.TrimSpace(existing) == "" {
 		return "default-src 'self'; script-src 'self' " + hash +
@@ -336,6 +341,40 @@ func synthesizedCSP(existing, prefix string) string {
 		out = append(out, "script-src 'self' "+hash)
 	}
 	return strings.Join(out, "; ")
+}
+
+// rewriteRedirectLocation rebases redirect targets onto the proxy prefix.
+// Providers redirect with absolute paths (rotator: GET / → 302 /dashboard);
+// left alone that Location escapes to the edge origin root and 404s there.
+// Absolute URLs to any host are rebased the same way (the browser cannot
+// reach the provider's loopback host anyway); relative Locations pass through.
+func rewriteRedirectLocation(resp *http.Response, prefix string) {
+	loc := resp.Header.Get("Location")
+	if loc == "" || strings.HasPrefix(loc, prefix) {
+		return
+	}
+	if strings.HasPrefix(loc, "/") {
+		resp.Header.Set("Location", prefix+loc)
+		return
+	}
+	if u, err := url.Parse(loc); err == nil && u.Host != "" {
+		// EscapedPath keeps %2F/%20 segmentation intact (u.Path decodes them).
+		path := u.EscapedPath()
+		if path == "" {
+			path = "/"
+		}
+		if strings.HasPrefix(path, prefix) {
+			return
+		}
+		out := prefix + path
+		if u.RawQuery != "" {
+			out += "?" + u.RawQuery
+		}
+		if u.Fragment != "" {
+			out += "#" + u.Fragment
+		}
+		resp.Header.Set("Location", out)
+	}
 }
 
 // rewriteDashboardResponse makes a provider response embeddable and rewrites
@@ -415,7 +454,12 @@ func historyShimScript(prefix string) string {
 	// URLs use the decoded form, and location.pathname preserves whichever
 	// form the navigation used. Compare decoded forms throughout or the
 	// initial strip silently never happens and the SPA router double-prefixes.
-	return `<script>(function(){var P="` + prefix + `",D="` + decoded + `";try{function dec(s){try{return decodeURIComponent(s)}catch(e){return s}}function strip(p){var d=dec(p);if(d.indexOf(D)===0)return d.slice(D.length);if(p.indexOf(P)===0)return p.slice(P.length);return null}var r=strip(location.pathname);if(r!==null){if(r===""||r.charAt(0)!=="/")r="/"+r;history.replaceState(history.state,"",r+location.search+location.hash);}var ps=history.pushState.bind(history),rs=history.replaceState.bind(history);function w(u){if(typeof u==="string"&&u.charAt(0)==="/"&&strip(u)===null)return D+u;if(u&&typeof u==="object"&&u.origin===location.origin&&strip(u.pathname)===null){u.pathname=D+u.pathname;}return u}history.pushState=function(s,t,u){return ps(s,t,w(u))};history.replaceState=function(s,t,u){return rs(s,t,w(u))};}catch(e){}})();</script>`
+	// Direct :8080 access mounts at /dash/... while rewritten asset URLs use
+	// the canonical /llm prefix (nginx strips it at the edge), so strip()
+	// accepts both forms; pushState re-prefixing always uses the canonical.
+	direct := strings.TrimPrefix(prefix, "/llm")
+	directDecoded := strings.TrimPrefix(decoded, "/llm")
+	return `<script>(function(){var P="` + prefix + `",D="` + decoded + `",P2="` + direct + `",D2="` + directDecoded + `";try{function dec(s){try{return decodeURIComponent(s)}catch(e){return s}}function strip(p){var d=dec(p);if(d.indexOf(D)===0)return d.slice(D.length);if(d.indexOf(D2)===0)return d.slice(D2.length);if(p.indexOf(P)===0)return p.slice(P.length);if(p.indexOf(P2)===0)return p.slice(P2.length);return null}var r=strip(location.pathname);if(r!==null){if(r===""||r.charAt(0)!=="/")r="/"+r;history.replaceState(history.state,"",r+location.search+location.hash);}var ps=history.pushState.bind(history),rs=history.replaceState.bind(history);function w(u){if(typeof u==="string"&&u.charAt(0)==="/"&&strip(u)===null)return D+u;if(u&&typeof u==="object"&&u.origin===location.origin&&strip(u.pathname)===null){u.pathname=D+u.pathname;}return u}history.pushState=function(s,t,u){return ps(s,t,w(u))};history.replaceState=function(s,t,u){return rs(s,t,w(u))};}catch(e){}})();</script>`
 }
 
 func injectHistoryShim(s, prefix string) string {

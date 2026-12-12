@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,6 +11,27 @@ import (
 	"strings"
 	"testing"
 )
+
+// Redirect Locations are rebased onto the proxy prefix (absolute-path and
+// absolute-URL forms); already-prefixed and relative Locations pass through.
+func TestRewriteRedirectLocation(t *testing.T) {
+	prefix := "/llm/dash/provider-dash/127.0.0.1%3A51200"
+	cases := []struct{ in, want string }{
+		{"/dashboard", prefix + "/dashboard"},
+		{"http://127.0.0.1:51200/dashboard?x=1#y", prefix + "/dashboard?x=1#y"},
+		{"http://127.0.0.1:51200/a%2Fb%20c", prefix + "/a%2Fb%20c"},
+		{prefix + "/dashboard", prefix + "/dashboard"},
+		{"dashboard", "dashboard"},
+		{"https://example.com/elsewhere", prefix + "/elsewhere"},
+	}
+	for _, c := range cases {
+		resp := &http.Response{Header: http.Header{"Location": []string{c.in}}}
+		rewriteRedirectLocation(resp, prefix)
+		if got := resp.Header.Get("Location"); got != c.want {
+			t.Errorf("Location %q -> %q, want %q", c.in, got, c.want)
+		}
+	}
+}
 
 // stubProviderDash serves an SPA-ish provider: HTML with absolute asset
 // paths, a JS bundle with absolute API literals, and frame-blocking headers.
@@ -96,6 +119,36 @@ func TestProviderDashProxy(t *testing.T) {
 	}
 	if csp := rec.Header().Get("Content-Security-Policy"); csp == "" || strings.Contains(csp, "frame-ancestors") || !strings.Contains(csp, "script-src 'self' 'sha256-") {
 		t.Fatalf("provider csp not synthesized correctly: %q", csp)
+	}
+	// The CSP hash must match the injected shim's INNER content exactly —
+	// hashing the <script> tags too produces a hash browsers never match
+	// and the shim is silently blocked (gpt-load embed 404 regression).
+	{
+		body := rec.Body.String()
+		i := strings.Index(body, `<script>(function(){var P="`)
+		if i < 0 {
+			t.Fatalf("no inline shim script in body: %s", body)
+		}
+		j := strings.Index(body[i:], "</script>")
+		if j < 0 {
+			t.Fatalf("unterminated shim script in body: %s", body)
+		}
+		inner := body[i+len("<script>") : i+j]
+		sum := sha256.Sum256([]byte(inner))
+		want := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+		if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, want) {
+			t.Fatalf("CSP %s does not contain inner-content shim hash %s", csp, want)
+		}
+		// The shim must also strip the direct-mount prefix (/dash/..., no /llm),
+		// or SPAs loaded off the direct :8080 mount keep the prefix as their route.
+		// Scoped to the shim content: the canonical prefix contains this string
+		// as a substring, so a whole-body check would pass without P2/D2.
+		if !strings.Contains(inner, `P2="`+dashPrefix+providerDashPrefix+esc+`"`) {
+			t.Fatalf("shim missing direct-mount P2 variant: %s", inner)
+		}
+		if !strings.Contains(inner, `D2="`+dashPrefix+providerDashPrefix+up.addr+`"`) {
+			t.Fatalf("shim missing direct-mount D2 variant: %s", inner)
+		}
 	}
 	if !strings.Contains(rec.Body.String(), "history.pushState") {
 		t.Fatalf("history shim not injected: %s", rec.Body.String())
