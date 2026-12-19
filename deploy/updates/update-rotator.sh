@@ -20,6 +20,10 @@ SERVICE_USER="podman"
 UNIT_FILE="/etc/init.d/tuxevil-rotator"
 IMAGE_REPO="ghcr.io/tuxevil/tuxevil-rotator"
 HEALTH_URL="http://127.0.0.1:51200/v1/models"
+# Cold container starts on the vfs storage driver take ~35-45s (creating a
+# fresh container copies the image layers, then the app boots). The health
+# wait must comfortably outlast that or every update rolls back.
+HEALTH_TRIES=90
 LOCK_FILE="/run/rotator-update.lock"
 # Optional supply-chain pin: if this file exists, it must contain the exact
 # sha256 digest allowed to deploy; any other latest digest aborts before the
@@ -155,7 +159,7 @@ rollback() {
     log "rotator: health check failed on $(short_digest "$latest") — rolling back to ${prev_image}"
     set_unit_image "$prev_image" || { log "rotator: ROLLBACK EDIT FAILED — unit still points at the bad digest"; return 1; }
     restart_service tuxevil-rotator || { log "rotator: rollback restart failed"; return 1; }
-    if wait_http "$HEALTH_URL" 20 '"id":'; then
+    if wait_http "$HEALTH_URL" "$HEALTH_TRIES" '"id":'; then
         log "rotator: rollback healthy on $(short_digest "$prev_digest")"
     else
         log "rotator: ROLLBACK ALSO UNHEALTHY on ${prev_image} — manual intervention needed"
@@ -164,7 +168,7 @@ rollback() {
 }
 
 restart_service tuxevil-rotator || { rollback; exit 1; }
-wait_http "$HEALTH_URL" 20 '"id":' || { rollback; exit 1; }
+wait_http "$HEALTH_URL" "$HEALTH_TRIES" '"id":' || { rollback; exit 1; }
 
 log "rotator: updated to $(short_digest "$latest"), healthy at $HEALTH_URL"
 exit 0
