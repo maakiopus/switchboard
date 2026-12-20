@@ -1128,6 +1128,24 @@ func valueHasContent(v any) bool {
 				if valueHasContent(val) {
 					return true
 				}
+			case "tool_calls", "function_call":
+				// A completion that answers with tool calls (OpenAI chat
+				// deltas: choices[].delta.tool_calls[].function.name/arguments,
+				// or legacy function_call) is live output even when no text
+				// content ever arrives; without this the whole stream reads
+				// as empty and fails at EOF.
+				if nonEmptyField(val) {
+					return true
+				}
+			case "reasoning_content", "reasoning":
+				// Reasoning TOKENS are strings. The Responses API response
+				// object also carries a `reasoning` metadata map (effort,
+				// summary) on lifecycle events like response.created — that
+				// must stay non-meaningful or the first-token guard is
+				// committed before any output exists.
+				if s, ok := val.(string); ok && s != "" {
+					return true
+				}
 			default:
 				if valueHasContent(val) {
 					// Only descend freely through output-shaped containers;
@@ -1138,6 +1156,21 @@ func valueHasContent(v any) bool {
 				}
 			}
 		}
+	}
+	return false
+}
+
+// nonEmptyField reports whether an output field carries something (a
+// non-empty string, or a list/object with at least one entry). Booleans and
+// numbers alone are metadata, never content.
+func nonEmptyField(v any) bool {
+	switch t := v.(type) {
+	case string:
+		return t != ""
+	case []any:
+		return len(t) > 0
+	case map[string]any:
+		return len(t) > 0
 	}
 	return false
 }

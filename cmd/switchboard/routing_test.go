@@ -284,6 +284,28 @@ func TestStreamFailoverBeforeFirstToken(t *testing.T) {
 	}
 }
 
+// A chat-completions stream whose only output is tool_calls deltas is live
+// output: it must be served, not failed at EOF as an empty stream.
+func TestStreamToolCallOnlyServed(t *testing.T) {
+	g, _, _ := testGateway(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n")
+		io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"ping\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\n")
+		io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"host\\\":\\\"example.com\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n")
+		io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer up.Close()
+	u := routingUpstream(t, up, "u:1", "127.0.0.1:7", "m")
+	snap, _, _ := buildIndex([]*upstream{u}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+
+	rec := explicitPost(t, g, "m", true)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "tool_calls") {
+		t.Fatalf("tool-call stream must be served: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestStreamFirstTokenTimeoutFailover(t *testing.T) {
 	g, _, _ := testGateway(t)
 	g.store.setRoutingPolicy(routingPolicy{Enabled: true, FirstTokenTimeoutMS: 200})
@@ -329,6 +351,20 @@ func TestSSEMeaningful(t *testing.T) {
 		{"data: {\"choices\":[{\"delta\":{}}]}\n\n", false},
 		{"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n", true},
 		{"data: {\"choices\":[{\"text\":\"hi\"}]}\n\n", true},
+		// Tool-call-only streams (a model answering with a function call and
+		// no text) are real output: OpenCode tool loops send tools and the
+		// model often replies with only tool_calls deltas.
+		{"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n", false},
+		{"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"ping\",\"arguments\":\"\"}}]}}]}\n\n", true},
+		{"data: {\"choices\":[{\"delta\":{\"tool_calls\":[]}}]}\n\n", false},
+		{"data: {\"choices\":[{\"delta\":{\"function_call\":{\"name\":\"ping\",\"arguments\":\"\"}}}]}\n\n", true},
+		{"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking\"}}]}\n\n", true},
+		{"data: {\"choices\":[{\"delta\":{\"reasoning\":\"thinking\"}}]}\n\n", true},
+		// Responses API lifecycle metadata carries a `reasoning` config
+		// object (effort/summary) — that is NOT output and must not commit
+		// the first-token guard early.
+		{"data: {\"type\":\"response.created\",\"response\":{\"output\":[],\"reasoning\":{\"effort\":null,\"summary\":null}}}\n\n", false},
+		{"data: {\"type\":\"response.created\",\"response\":{\"output\":[],\"reasoning\":{\"effort\":\"medium\",\"summary\":\"auto\"}}}\n\n", false},
 		{"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n", true},
 		{"data: {\"type\":\"response.created\",\"response\":{\"output\":[]}}\n\n", false},
 		{"data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"content\":[{\"text\":\"hi\"}]}]}}\n\n", true},
