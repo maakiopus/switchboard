@@ -14,7 +14,6 @@ set -eu
 
 ENV_FILE=/opt/switchboard/env
 KEY_FILE=/opt/ofm/ofm.key
-LLM_KEY_FILE=/opt/gpt-load/access-key
 ROTATOR_ACCOUNTS=/opt/tuxevil-rotator/data/accounts.json
 
 LINE_PREFIX="PROXY_UPSTREAMS="
@@ -34,22 +33,11 @@ key=$(cat "$KEY_FILE")
 valid_key "$key" || { echo "ofm-sync-upstream: $KEY_FILE contains whitespace/control characters, refusing" >&2; exit 1; }
 want="${WANT}${key}"
 
-# tuxevil-rotator (migrated Antigravity + Codex accounts) rides BEFORE
-# gpt-load so its providers win merge order for shared ids. File mode store:
-# no virtual keys, unauthenticated loopback upstream, hence the bare URL.
-# Removing the accounts file reverts the line to gpt-load only.
+# tuxevil-rotator (migrated Antigravity + Codex accounts) is the account
+# gateway. File mode store: no virtual keys, unauthenticated loopback
+# upstream, hence the bare URL.
 if [ -s "$ROTATOR_ACCOUNTS" ]; then
     want="$want http://127.0.0.1:51200"
-fi
-
-# gpt-load (Gemini AI Studio + Codex + Antigravity pools) is a second keyed
-# upstream. Keep it on the same line so an OFM sync does not drop it. Codex
-# luna/sol dispatch still comes from here; its Antigravity pool is dead
-# (TOS suspensions) and its models sink via failed probe evidence.
-if [ -s "$LLM_KEY_FILE" ]; then
-    gl_key=$(cat "$LLM_KEY_FILE")
-    valid_key "$gl_key" || { echo "ofm-sync-upstream: $LLM_KEY_FILE contains whitespace/control characters, refusing" >&2; exit 1; }
-    want="$want http://127.0.0.1:18902|${gl_key}"
 fi
 
 # zen-proxy (free models, no key) rides along so an OFM sync does not drop it.

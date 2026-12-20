@@ -18,8 +18,7 @@ usually from a laptop browser.
 ## Product Purpose
 
 The dashboard is the control surface for `switchboard`, a single Go binary that
-merges several local model gateways (gpt-load, ofm,
-free-router) into one OpenAI-compatible endpoint. The dashboard makes the running
+merges several local model gateways (tuxevil-rotator, zen-proxy, ofm) into one OpenAI-compatible endpoint. The dashboard makes the running
 state legible and the day-to-day operations (tokens, provider visibility/order,
 AA rankings and aliases, trusted devices) doable without SSH, curl, or editing
 env files. Success: the operator can answer "is it healthy, what changed, who has
@@ -72,7 +71,7 @@ concept and the Switchboard mark.
 
 ## Evidence on Hand
 
-Live data from the deployment: 3 upstreams (ofm, gpt-load, zen-proxy),
+Live data from the deployment: 3 upstreams (ofm, tuxevil-rotator, zen-proxy),
 merged index in the dozens of models (served count fluctuates with probe
 auto-hides and upstream catalogues), AA-matched subset on the free tier,
 trusted devices, audit events. No marketing assets, no customer

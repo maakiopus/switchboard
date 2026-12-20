@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 # tuxevil-rotator — multi-account Antigravity + Codex rotator (loopback).
-# Accounts were migrated from gpt-load (see ofm-sync-upstream); gpt-load
-# remains only for Codex luna/sol dispatch. File-mode config: no Postgres,
+# Accounts were migrated from gpt-load (see ofm-sync-upstream) and gpt-load
+# was removed from the stack on 2026-12-21. File-mode config: no Postgres,
 # so virtual keys are unenforced and the proxy is unauthenticated — it must
 # stay bound to loopback (ofm-sync-upstream wires it as a bare upstream).
 name="tuxevil-rotator"

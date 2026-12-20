@@ -1,7 +1,7 @@
 #!/bin/sh
 # install.sh — install the switchboard/ofm updaters and arm the daily check.
-# Codex/Antigravity/Gemini credentials live in gpt-load (pinned image, no
-# auto-updater); rotator/codex-lb were removed 2026-11-14.
+# Codex/Antigravity accounts live in tuxevil-rotator (auto-updated);
+# gpt-load was removed from the stack on 2026-12-21 (data kept at /opt/gpt-load).
 #
 # Run on the stack host as root from the staged dir:
 #   sh /tmp/deploy/updates/install.sh
@@ -21,4 +21,4 @@ grep -qF "llmstack-update" /etc/crontabs/root 2>/dev/null || {
     echo "cron: added daily 04:17 update"
 }
 
-echo "install: ofm updater + cron armed; switchboard and gpt-load are image-only"
+echo "install: ofm updater + cron armed; switchboard is image-only"

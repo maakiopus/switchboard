@@ -17,7 +17,8 @@ in the JSON body, and streams responses through untouched.
 client ──bearer──▶ switchboard :8080 ──▶ routed upstream
                         │                 ├─ local:1234    (LM Studio)
                         │                 ├─ local:18900   (OFM free models)
-                        │                 └─ local:18902   (gpt-load: Codex / Antigravity / Gemini)
+                        │                 ├─ local:51200   (tuxevil-rotator: Antigravity / Codex)
+                        │                 └─ local:8788    (zen-proxy: free models)
                         └─ /v1/models merged from all
 ```
 
@@ -470,7 +471,7 @@ ufw allow from <edge-ip> to any port 8080 proto tcp   # on the stack host
 | App | User | Path | Port | Unit | Log |
 |---|---|---|---|---|---|
 | switchboard | `podman` | `/opt/switchboard` | `<private-ip>:8080` | `switchboard` | `/var/log/switchboard/container.log` |
-| gpt-load | `podman` | `/opt/gpt-load` | `127.0.0.1:18902` (example) | `gpt-load` | `/var/log/gpt-load/container.log` |
+| gpt-load (DEPRECATED 2026-12-21, stopped) | `podman` | `/opt/gpt-load` | `127.0.0.1:18902` (example) | `gpt-load` | `/var/log/gpt-load/container.log` |
 | tuxevil-rotator | `podman` | `/opt/tuxevil-rotator` | `127.0.0.1:51200` (example) | `tuxevil-rotator` | `/var/log/tuxevil-rotator/container.log` |
 | ofm (dsh-our-free-model) | service user | `/opt/ofm` | `127.0.0.1:18900` (example) | `ofm` | `/var/log/ofm/service.log` |
 | zen-proxy | `podman` | `/opt/zen-proxy` | `127.0.0.1:8788` (example) | `zen-proxy` | `/var/log/zen-proxy/container.log` |
@@ -485,7 +486,14 @@ Rules:
   HOME=/home/podman XDG_RUNTIME_DIR=/tmp/podman-rt; podman build ...'`
   (on hosts where building works at all — see the quirks in `AGENTS.md` §11).
 
-## 15B. gpt-load (multi-provider credential pools)
+## 15B. gpt-load (multi-provider credential pools) — DEPRECATED
+
+> **Deprecated 2026-12-21.** gpt-load was removed from the stack: the
+> service is stopped and deleted from the boot runlevel, and the switchboard
+> upstream line no longer includes it. Its data (`/opt/gpt-load`) is kept for
+> rollback. The tuxevil-rotator (§15 table) now serves the migrated
+> Antigravity and Codex accounts. The notes below describe the old setup and
+> the rollback path.
 
 `gpt-load` is an external multi-credential gateway (image pinned in its
 unit). Create groups for the pools you need (e.g. Codex, Antigravity, Gemini
@@ -498,19 +506,21 @@ unit `deploy/stack/tuxevil-rotator.openrc`; install
 `deploy/stack/tuxevil-rotator.env.example` as `/opt/tuxevil-rotator/env` (0600
 podman) before first activating the unit) by decrypting gpt-load's
 credential store (PBKDF2 + HMAC domain key + AES-256-GCM, hex) and importing
-refresh tokens into the rotator. `ofm-sync-upstream` puts the rotator
-upstream ahead of gpt-load when its accounts file exists. gpt-load stays
-wired for Codex luna/sol dispatch (the rotator does not dispatch those yet)
-and its Gemini API-key group; its Antigravity pool is dead (TOS suspensions)
-and sinks via failed evidence. To revert: stop the tuxevil-rotator unit,
-remove its accounts file, and re-run the sync. Rotator runs file-mode (no
-Postgres): virtual keys are unenforced, so the port must stay loopback-only.
+refresh tokens into the rotator. `ofm-sync-upstream` now emits only the
+rotator upstream (the gpt-load line was dropped on 2026-12-21). gpt-load had
+stayed wired for Codex luna/sol dispatch and its Gemini API-key group; its
+Antigravity pool was dead (TOS suspensions) and sank via failed evidence. To
+revert gpt-load: re-enable its unit (`rc-update add gpt-load default &&
+rc-service gpt-load start`) and restore the gpt-load block in
+`ofm-sync-upstream` (the host keeps the pre-removal copy at
+`/usr/local/sbin/ofm-sync-upstream.bak-20261221`), then re-run the sync.
+Rotator runs file-mode (no Postgres): virtual keys are unenforced, so the
+port must stay loopback-only.
 
 Access: the UI is loopback-only — `ssh -L 18902:127.0.0.1:18902 <stack-host>`,
-login key from `/opt/gpt-load/env` (`AUTH_KEY`). Switchboard uses an
-AccessKey stored at `/opt/gpt-load/access-key` (0600); `ofm-sync-upstream`
-appends `http://127.0.0.1:18902|<key>` to `PROXY_UPSTREAMS` so OFM syncs
-keep it.
+login key from `/opt/gpt-load/env` (`AUTH_KEY`). Switchboard used an
+AccessKey stored at `/opt/gpt-load/access-key` (0600); the sync script no
+longer reads it.
 
 Notes:
 
@@ -522,8 +532,10 @@ Notes:
   every stored credential.
 - Image updates are manual: pull the new tag, edit `IMAGE` in
   `/etc/init.d/gpt-load`, `rc-service gpt-load restart`.
-- Removing the AccessKey file and re-running `ofm-sync-upstream --restart`
-  reverts switchboard to OFM-only.
+- The old AccessKey rollback no longer applies: removing
+  `/opt/gpt-load/access-key` and re-running `ofm-sync-upstream --restart`
+  changes nothing since 2026-12-21 (the upstream line is OFM +
+  tuxevil-rotator + zen-proxy).
 
 ## 15C. OFM standalone gateway (dsh-our-free-model)
 
@@ -853,7 +865,7 @@ the stats strip always shows the resolved port). The button opens the
 provider's own web dashboard in an iframe, proxied through switchboard at
 `/dash/provider-dash/<addr>/…` behind dashboard auth. There is no port
 probing: the dashboard port defaults to the provider's API port (ofm,
-gpt-load and zen-proxy all serve their UI there) and the gear field overrides
+zen-proxy and tuxevil-rotator all serve their UI there) and the gear field overrides
 it (`dashboard_port` pref, `0` = auto). Sign-in inside the frame is
 passthrough — the provider UI asks for its own credentials; switchboard forwards
 the provider's `Authorization`/cookies (stripping only its own dash cookies,
@@ -1070,14 +1082,15 @@ once more after switching: password → Discord approval → remembered again.
 ## 16. Updates
 
 Only ofm (git sha) and tuxevil-rotator (image digest, optional pin file) auto-update
-now. switchboard and gpt-load are image-only and bumped by hand; there is no build
+now. switchboard is image-only and bumped by hand; gpt-load was removed from the
+stack on 2026-12-21 (see §15B). There is no build
 host and no cross-host SSH.
 
 | Component | Update source | How |
 |---|---|---|
 | ofm | `Ebony-Vinyl/dsh-our-free-model` `main` | `/usr/local/sbin/update-ofm` (git sha compare + `npm ci`) |
 | switchboard | image | build off-host, `podman load`, `rc-service switchboard restart` |
-| gpt-load | `ghcr.io/tbphp/gpt-load:<tag>` | manual: pull tag, edit `IMAGE` in `/etc/init.d/gpt-load`, restart |
+| gpt-load (DEPRECATED, removed 2026-12-21) | `ghcr.io/tbphp/gpt-load:<tag>` | no longer deployed; data kept at `/opt/gpt-load` |
 | tuxevil-rotator | `ghcr.io/tuxevil/tuxevil-rotator` (digest-pinned) | `/usr/local/sbin/update-rotator` via `llmstack-update` (opt-in pin at `/usr/local/lib/llmstack/rotator-pinned-digest`) |
 | zen-proxy | `12errh/zen-proxy` `main` | manual: rebuild the image off-host from upstream `main` (`deploy/zen-node/`), `podman load`, `rc-service zen-proxy restart`; no auto-updater |
 
@@ -1136,8 +1149,10 @@ Disable with `sed -i '/llmstack-update/d' /etc/crontabs/root`.
 - Rollback must restart and re-run the same health check, and report when the
   old build also fails.
 
-### gpt-load updates
+### gpt-load updates (deprecated)
 
+gpt-load is no longer part of the stack (removed 2026-12-21). The notes below
+are historical.
 The image tag is pinned on purpose (2.0 RC); `update-gpt-load` does not exist.
 To bump: check the release notes, `podman pull ghcr.io/tbphp/gpt-load:<new-tag>`,
 edit `IMAGE=` in `/etc/init.d/gpt-load`, then `rc-service gpt-load restart` and
@@ -1163,6 +1178,7 @@ unit. Layout/source container build: `deploy/zen-node/`.
 codex-lb was removed (2026-11-14); its unit, data, image and updater are
 gone. tuxevil-rotator was also removed then, but **reinstalled 2026-12-12**:
 the Codex and Antigravity subscription accounts were migrated back from
-gpt-load (decrypt-and-import, §15B note) and it now serves them alongside
-gpt-load (which keeps Codex luna/sol dispatch and Gemini keys).
+gpt-load (decrypt-and-import, §15B note) and it served them alongside
+gpt-load. gpt-load was later deprecated and removed from the stack
+(2026-12-21); the rotator is now the only account gateway.
 perchai-2api remains installed but disabled.

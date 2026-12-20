@@ -1,5 +1,8 @@
 #!/sbin/openrc-run
 # gpt-load — Gemini AI Studio key pool and OpenAI-compatible gateway.
+# DEPRECATED 2026-12-21: removed from the stack (service stopped, deleted from
+# the default runlevel, switchboard upstream dropped). Kept for rollback;
+# data lives in /opt/gpt-load.
 name="gpt-load"
 description="GPT-Load: multi-key Gemini (AI Studio) pool, OpenAI-compatible API"
 
