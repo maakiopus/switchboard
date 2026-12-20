@@ -635,3 +635,82 @@ func TestRouteFailureRecordable(t *testing.T) {
 		}
 	}
 }
+
+// Hiding or unhiding a model re-indexes the catalog, and auto routes must
+// resolve against the served catalog right away - a hidden model is never a
+// target, and unhiding brings it back.
+func TestAutoRouteFollowsModelHidden(t *testing.T) {
+	g, _, _ := routeGateway(t)
+	cat, ok := autoRouteCategoryByKey("coding")
+	if !ok {
+		t.Fatal("coding category missing")
+	}
+	pick, found := g.autoRouteTarget(cat, 0)
+	if !found || pick.Model != "sharp-free" {
+		t.Fatalf("baseline target = %+v found=%v", pick, found)
+	}
+
+	g.store.setModelHidden([]string{"sharp-free"}, true)
+	g.reindex()
+	pick, found = g.autoRouteTarget(cat, 0)
+	if !found || pick.Model != "blunt-free" {
+		t.Fatalf("target after hide = %+v found=%v, want blunt-free", pick, found)
+	}
+
+	g.store.setModelHidden([]string{"sharp-free"}, false)
+	g.reindex()
+	pick, found = g.autoRouteTarget(cat, 0)
+	if !found || pick.Model != "sharp-free" {
+		t.Fatalf("target after unhide = %+v found=%v, want sharp-free", pick, found)
+	}
+}
+
+// The real dashboard path: hiding a model through the Models API must change
+// the auto-route target reported by the Routing API on the next read.
+func TestDashModelHideUpdatesRoutingPayload(t *testing.T) {
+	g, bot, _ := routeGateway(t)
+	g.store.setAutoRoute("coding", true, 30)
+	fp := "0123456789abcdef0123456789abcdef"
+	cookies := loginOnce(t, g, bot, fp)
+
+	targetFor := func() string {
+		rec := dashReq(g, http.MethodGet, "/dash/api/routing", "", cookies, fp)
+		if rec.Code != 200 {
+			t.Fatalf("routing: %d %s", rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Routes []struct {
+				Category string `json:"category"`
+				Target   string `json:"target"`
+			} `json:"routes"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range payload.Routes {
+			if r.Category == "coding" {
+				return r.Target
+			}
+		}
+		t.Fatal("coding route missing from payload")
+		return ""
+	}
+
+	if got := targetFor(); got != "sharp-free" {
+		t.Fatalf("baseline target = %q", got)
+	}
+	rec := dashReq(g, http.MethodPut, "/dash/api/models", `{"models":["sharp-free"],"hidden":true}`, cookies, fp)
+	if rec.Code != 200 {
+		t.Fatalf("hide: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := targetFor(); got != "blunt-free" {
+		t.Fatalf("target after hide = %q, want blunt-free", got)
+	}
+	rec = dashReq(g, http.MethodPut, "/dash/api/models", `{"models":["sharp-free"],"hidden":false}`, cookies, fp)
+	if rec.Code != 200 {
+		t.Fatalf("unhide: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := targetFor(); got != "sharp-free" {
+		t.Fatalf("target after unhide = %q, want sharp-free", got)
+	}
+}

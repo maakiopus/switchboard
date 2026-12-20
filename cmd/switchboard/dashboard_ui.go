@@ -2086,6 +2086,7 @@ async function hideFailed(models){
   if (!(await confirmDialog({title:"Hide failing models", message:"Hide " + list + "? They leave /v1/models and routing, and come back on their own after two passing checks.", confirmLabel:"Hide", danger:true}))) return;
   try {
     await api("/models", {method:"PUT", body:{models: models, hidden: true, auto: true}});
+    state.rankings.data = null;
     toast("Hid " + fmtNum(models.length) + " failing model(s).", "success");
     renderRoute();
   } catch (err) { toast(apiErrorMessage(err), "error"); }
@@ -2095,6 +2096,9 @@ async function setModelHidden(models, hidden, toggle){
   if (toggle) toggle.disabled = true;
   try {
     await api("/models", {method:"PUT", body:{models: models, hidden: hidden}});
+    // The catalog changed: drop the cached AA boards so the next Routing
+    // mount refetches instead of repainting hidden models.
+    state.rankings.data = null;
     toast(hidden ? "Model hidden." : "Model shown.", "success");
     renderRoute();
   } catch (err) {
