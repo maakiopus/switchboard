@@ -479,7 +479,7 @@ func TestBestModelHealthSibling(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		g.router.observeSuccess(sibling.addr, "m", 100)
 	}
-	h, _ := bestModelHealth(g, snap, "m", g.router.snapshot(), g.probeMap(), time.Now())
+	h, _, _ := bestModelHealth(g, snap, "m", g.router.snapshot(), g.probeMap(), time.Now())
 	if h.cooled(time.Now()) || h.Successes == 0 {
 		t.Fatalf("best health = %+v, want sibling's healthy record", h)
 	}
@@ -509,7 +509,7 @@ func TestProbeAnyProviderFailover(t *testing.T) {
 	snap, _, _ := buildIndex([]*upstream{uDead, uLive}, map[string]providerPref{}, nil)
 	g.snap.Store(snap)
 
-	rec := g.probeAnyProvider(context.Background(), "m")
+	rec := g.probeAnyProvider(context.Background(), "m", false)
 	if !rec.OK || rec.Addr != uLive.addr {
 		t.Fatalf("rec = %+v, want OK from live sibling %s", rec, uLive.addr)
 	}

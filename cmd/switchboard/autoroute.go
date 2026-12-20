@@ -224,13 +224,10 @@ func sortRouteEntries(g *gateway, entries []boardEntry) {
 	}
 	decorated := make([]scored, len(entries))
 	for i, e := range entries {
-		addr := ""
-		if snap != nil && snap.models[e.Model] != nil {
-			addr = snap.models[e.Model].addr
-		}
 		// Model-level health is its best provider's: a cooled winner must
-		// not sink a model whose sibling provider is healthy.
-		h, rec := bestModelHealth(g, snap, e.Model, learned, probes, now)
+		// not sink a model whose sibling provider is healthy. The same best
+		// provider's position breaks ordering ties below.
+		h, rec, addr := bestModelHealth(g, snap, e.Model, learned, probes, now)
 		pi := len(entries)
 		if snap != nil {
 			pi = g.providerIndex(snap, addr)

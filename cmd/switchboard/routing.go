@@ -313,12 +313,15 @@ func (r *routeHealthMap) cooledCount(now time.Time) int {
 }
 
 // bestModelHealth returns the best provider's health for a model id (the
-// provider a request would actually be served by first after failover).
-// Model-level ordering/boards must not sink a model whose winner provider
-// is cooled while a sibling provider is healthy.
-func bestModelHealth(g *gateway, snap *snapshot, model string, learned map[string]candHealth, probes map[string]probeRecord, now time.Time) (candHealth, *probeRecord) {
+// provider a request would actually be served by first after failover),
+// plus that provider's address. Model-level ordering/boards must not sink a
+// model whose winner provider is cooled while a sibling provider is healthy.
+// The comparison is compareHealth - the same order failover and the explicit
+// candidate sort use - so the reported provider is the one tried first.
+func bestModelHealth(g *gateway, snap *snapshot, model string, learned map[string]candHealth, probes map[string]probeRecord, now time.Time) (candHealth, *probeRecord, string) {
 	if snap == nil {
-		return healthFrom(learned, "", model, probes)
+		h, rec := healthFrom(learned, "", model, probes)
+		return h, rec, ""
 	}
 	ups := snap.providersFor(model)
 	if len(ups) == 0 {
@@ -334,27 +337,23 @@ func bestModelHealth(g *gateway, snap *snapshot, model string, learned map[strin
 	}
 	var bestH candHealth
 	var bestRec *probeRecord
+	bestAddr := ""
 	found := false
 	for _, u := range ups {
 		h, rec := healthFrom(learned, u.addr, model, probes)
 		if !found {
-			bestH, bestRec, found = h, rec, true
+			bestH, bestRec, bestAddr, found = h, rec, u.addr, true
 			continue
 		}
-		if c := compareCooled(h, bestH, now); c < 0 {
-			bestH, bestRec = h, rec
-			continue
-		} else if c == 0 {
-			ra, rb := evidenceRank(h, rec, rec != nil), evidenceRank(bestH, bestRec, bestRec != nil)
-			if ra < rb || (ra == rb && h.successRate() > bestH.successRate()) {
-				bestH, bestRec = h, rec
-			}
+		if c := compareHealth(h, bestH, rec, bestRec, now); c < 0 {
+			bestH, bestRec, bestAddr = h, rec, u.addr
 		}
 	}
 	if !found {
-		return healthFrom(learned, "", model, probes)
+		h, rec := healthFrom(learned, "", model, probes)
+		return h, rec, ""
 	}
-	return bestH, bestRec
+	return bestH, bestRec, bestAddr
 }
 
 func healthFrom(learned map[string]candHealth, addr, model string, probes map[string]probeRecord) (candHealth, *probeRecord) {

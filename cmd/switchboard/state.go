@@ -149,6 +149,10 @@ type probeRecord struct {
 	// records written before per-provider tagging). Health synthesis only
 	// applies the record to that provider's candidates.
 	Addr string `json:"addr,omitempty"`
+	// Skipped marks a check that was not attempted because every serving
+	// provider opted out of scheduled checks. It is neither a success nor a
+	// failure: never persisted, fed to health, hidden or shown in the feed.
+	Skipped bool `json:"skipped,omitempty"`
 }
 
 type auditEvent struct {

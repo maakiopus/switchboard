@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -316,5 +318,150 @@ func TestProbeErrTextExtractsMessage(t *testing.T) {
 	long := "HTTP 500: " + strings.Repeat("x", 400)
 	if got := probeErrText(long); len(got) > 160 {
 		t.Errorf("long error not truncated: %d chars", len(got))
+	}
+}
+
+// A scheduled sweep skips providers that turned checks off, even when the
+// same model is also served by a provider that allows them; a manual sweep
+// still tries the opted-out provider.
+func TestProbeSweepSkipsOptedOutSibling(t *testing.T) {
+	g, _, _ := testGateway(t)
+	var hitsA, hitsB atomic.Int32
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitsA.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srvA.Close()
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitsB.Add(1)
+		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hi"}}]}`)
+	}))
+	defer srvB.Close()
+
+	uA := &upstream{name: "a", addr: "a:1", url: mustURL(t, srvA.URL), models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	uB := &upstream{name: "b", addr: "b:2", url: mustURL(t, srvB.URL), models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	snap, _, _ := buildIndex([]*upstream{uA, uB}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+	g.store.setProviderPrefsAll([]string{"a:1", "b:2"}, nil, []string{"a:1"})
+
+	if g.probeSkipped("m") {
+		t.Fatal("model skipped though b:2 still allows checks")
+	}
+	g.store.setProviderPrefsAll([]string{"a:1", "b:2"}, nil, []string{"a:1", "b:2"})
+	if !g.probeSkipped("m") {
+		t.Fatal("model not skipped though every provider opted out")
+	}
+	g.store.setProviderPrefsAll([]string{"a:1", "b:2"}, nil, []string{"a:1"})
+
+	rec := g.probeAnyProvider(context.Background(), "m", true)
+	if !rec.OK || rec.Addr != "b:2" {
+		t.Fatalf("scheduled probe = %+v, want success from b:2", rec)
+	}
+	if hitsA.Load() != 0 {
+		t.Fatalf("opted-out provider was hit %d time(s)", hitsA.Load())
+	}
+
+	hitsA.Store(0)
+	hitsB.Store(0)
+	g.probeAnyProvider(context.Background(), "m", false)
+	if hitsA.Load() == 0 {
+		t.Fatal("manual sweep should still try the opted-out provider")
+	}
+}
+
+// The probe ledger is keyed by model id: a pinned per-provider result may
+// update its own provider's record (or a legacy untagged one) but never
+// overwrite a sibling provider's.
+func TestPinnedProbeKeepsSiblingRecord(t *testing.T) {
+	g, _, _ := testGateway(t)
+	g.store.setProbe("m", probeRecord{Addr: "a:1", OK: true})
+	if probeRecordOwns(g.store, "m", "b:2") {
+		t.Fatal("b:2 would clobber a:1's persisted record")
+	}
+	if !probeRecordOwns(g.store, "m", "a:1") {
+		t.Fatal("a:1 should update its own record")
+	}
+	g.store.setProbe("legacy", probeRecord{OK: true})
+	if !probeRecordOwns(g.store, "legacy", "b:2") {
+		t.Fatal("legacy untagged record should be updatable")
+	}
+}
+
+// A model whose providers all opted out is not a failure: the check is
+// skipped, not recorded, hidden or fed to health.
+func TestProbeAnyProviderAllOptedOutSkips(t *testing.T) {
+	g, _, _ := testGateway(t)
+	uA := &upstream{name: "a", addr: "a:1", models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	uB := &upstream{name: "b", addr: "b:2", models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	snap, _, _ := buildIndex([]*upstream{uA, uB}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+	g.store.setProviderPrefsAll([]string{"a:1", "b:2"}, nil, []string{"a:1", "b:2"})
+
+	rec := g.probeAnyProvider(context.Background(), "m", true)
+	if !rec.Skipped || rec.OK {
+		t.Fatalf("record = %+v, want skipped", rec)
+	}
+	if _, ok := g.store.probes()["m"]; ok {
+		t.Fatal("skipped check must not be persisted")
+	}
+}
+
+// Best-provider health must use the same order failover does, including the
+// EWMA latency tiebreak, and report that provider's address.
+func TestBestModelHealthLatencyTiebreak(t *testing.T) {
+	g, _, _ := testGateway(t)
+	slow := &upstream{name: "slow", addr: "slow:1", models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	fast := &upstream{name: "fast", addr: "fast:2", models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	snap, _, _ := buildIndex([]*upstream{slow, fast}, map[string]providerPref{}, nil)
+	learned := map[string]candHealth{
+		routeKey("slow:1", "m"): {Successes: 5, EWMAms: 900},
+		routeKey("fast:2", "m"): {Successes: 5, EWMAms: 100},
+	}
+	h, _, addr := bestModelHealth(g, snap, "m", learned, map[string]probeRecord{}, time.Now())
+	if addr != "fast:2" || h.EWMAms != 100 {
+		t.Fatalf("best = %s ewma %v, want fast:2 at 100ms", addr, h.EWMAms)
+	}
+}
+
+// The scheduled sweep path must carry the opt-out flag into the walk.
+func TestScheduledSweepRespectsOptOut(t *testing.T) {
+	g, _, _ := testGateway(t)
+	var hitsA, hitsB atomic.Int32
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitsA.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srvA.Close()
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitsB.Add(1)
+		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hi"}}]}`)
+	}))
+	defer srvB.Close()
+
+	uA := &upstream{name: "a", addr: "a:1", url: mustURL(t, srvA.URL), models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	uB := &upstream{name: "b", addr: "b:2", url: mustURL(t, srvB.URL), models: []string{"m"}, entries: map[string]json.RawMessage{}}
+	snap, _, _ := buildIndex([]*upstream{uA, uB}, map[string]providerPref{}, nil)
+	g.snap.Store(snap)
+	g.store.setProviderPrefsAll([]string{"a:1", "b:2"}, nil, []string{"a:1"})
+
+	if !g.checker.startScheduled([]string{"m"}) {
+		t.Fatal("sweep did not start")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		running, _, _, _, _ := g.checker.busy()
+		if !running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sweep did not finish")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if hitsA.Load() != 0 {
+		t.Fatalf("scheduled sweep hit the opted-out provider %d time(s)", hitsA.Load())
+	}
+	if hitsB.Load() == 0 {
+		t.Fatal("scheduled sweep never tried the allowed provider")
 	}
 }

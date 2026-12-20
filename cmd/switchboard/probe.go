@@ -45,6 +45,9 @@ type prober struct {
 	// providerAddr, when set, pins a manual provider sweep to that
 	// provider instead of probing each model failover-style.
 	providerAddr string
+	// respectOptOut, when set, makes a scheduled sweep skip providers that
+	// turned scheduled checks off; manual sweeps deliberately ignore it.
+	respectOptOut bool
 }
 
 func newProber(g *gateway) *prober { return &prober{g: g} }
@@ -62,6 +65,12 @@ func (p *prober) start(ids []string) bool {
 	return p.startSweep(ids, "")
 }
 
+// startScheduled is the scheduler's sweep: unlike a manual one it honours each
+// provider's scheduled-checks opt-out.
+func (p *prober) startScheduled(ids []string) bool {
+	return p.startSweepMode(ids, "", true)
+}
+
 // startProvider is start pinned to one provider (manual per-provider check):
 // every id is probed against that provider only, never its siblings.
 func (p *prober) startProvider(addr string, ids []string) bool {
@@ -69,6 +78,10 @@ func (p *prober) startProvider(addr string, ids []string) bool {
 }
 
 func (p *prober) startSweep(ids []string, providerAddr string) bool {
+	return p.startSweepMode(ids, providerAddr, false)
+}
+
+func (p *prober) startSweepMode(ids []string, providerAddr string, respectOptOut bool) bool {
 	p.mu.Lock()
 	if p.run {
 		p.mu.Unlock()
@@ -80,6 +93,7 @@ func (p *prober) startSweep(ids []string, providerAddr string) bool {
 	}
 	p.run, p.total, p.done, p.began = true, len(ids), 0, time.Now()
 	p.providerAddr = providerAddr
+	p.respectOptOut = respectOptOut
 	p.mu.Unlock()
 
 	go p.sweep(ids)
@@ -94,10 +108,12 @@ func (p *prober) sweep(ids []string) {
 	// read race-free against the defer clear below.
 	pinned := p.providerAddr != ""
 	pinAddr := p.providerAddr
+	respectOptOut := p.respectOptOut
 	defer func() {
 		p.mu.Lock()
 		p.run = false
 		p.providerAddr = ""
+		p.respectOptOut = false
 		p.last = time.Now()
 		done, total := p.done, p.total
 		p.mu.Unlock()
@@ -130,10 +146,21 @@ func (p *prober) sweep(ids []string) {
 			if pinned {
 				rec = p.g.probeModelAt(ctx, id, p.g.upstreamByAddr(pinAddr))
 			} else {
-				rec = p.g.probeAnyProvider(ctx, id)
+				rec = p.g.probeAnyProvider(ctx, id, respectOptOut)
 			}
 			recs[i] = rec
-			if p.g.store != nil {
+			if rec.Skipped {
+				// Nothing was attempted (every provider opted out). Do not
+				// record it as a failure, hide the model, or show it.
+				p.mu.Lock()
+				p.done++
+				p.mu.Unlock()
+				return
+			}
+			// The probe ledger is keyed by model id, so a pinned
+			// per-provider check must not overwrite a sibling provider's
+			// record (see the pinned contract above).
+			if p.g.store != nil && (!pinned || probeRecordOwns(p.g.store, id, rec.Addr)) {
 				p.g.store.setProbe(id, rec)
 			}
 			p.g.noteProbeOutcome(id, rec)
@@ -163,7 +190,7 @@ func (p *prober) sweep(ids []string) {
 	}
 	failed := make([]string, 0, len(ids))
 	for i, rec := range recs {
-		if !rec.OK {
+		if !rec.OK && !rec.Skipped {
 			failed = append(failed, ids[i])
 		}
 	}
@@ -241,26 +268,43 @@ func (g *gateway) upstreamByAddr(addr string) *upstream {
 }
 
 // probeAnyProvider probes id failover-style: each serving provider in merge
-// order until one answers. The record carries the answering provider's addr
-// (or the first provider's failure when all fail), so a sibling provider's
-// dead copy can never poison this provider's health or hide the model while
-// any copy still answers.
-func (g *gateway) probeAnyProvider(ctx context.Context, id string) probeRecord {
+// order until one answers. skipOptedOut drops providers that turned scheduled
+// checks off (a scheduled sweep); manual sweeps pass false. The record carries
+// the answering provider's addr (or the first tried provider's failure when all
+// fail), so a sibling provider's dead copy can never poison this provider's
+// health or hide the model while any copy still answers.
+func (g *gateway) probeAnyProvider(ctx context.Context, id string, skipOptedOut bool) probeRecord {
 	ups := g.probeProviders(id)
 	if len(ups) == 0 {
 		return probeRecord{At: time.Now().UTC(), Error: "model not served by any provider"}
 	}
 	var first probeRecord
-	for i, u := range ups {
+	tried := 0
+	for _, u := range ups {
+		if skipOptedOut && g.store != nil && g.store.probeDisabled(u.addr) {
+			continue
+		}
+		tried++
 		rec := g.probeModelAt(ctx, id, u)
 		if rec.OK {
 			return rec
 		}
-		if i == 0 {
+		if tried == 1 {
 			first = rec
 		}
 	}
+	if tried == 0 {
+		return probeRecord{At: time.Now().UTC(), Error: "every provider opted out of checks", Skipped: true}
+	}
 	return first
+}
+
+// probeRecordOwns reports whether the persisted probe for id is absent, legacy
+// (no provider tag), or already this provider's copy - i.e. whether writing a
+// new record would not clobber a sibling provider's.
+func probeRecordOwns(st *store, id, addr string) bool {
+	rec, ok := st.probes()[id]
+	return !ok || rec.Addr == "" || rec.Addr == addr
 }
 
 // noteProbeOutcome feeds a probe result into learned routing health for the
@@ -542,17 +586,23 @@ func (g *gateway) probeScheduledIDs() []string {
 	return out
 }
 
-// probeSkipped reports whether the provider that would answer this model opted
-// out of scheduled probing.
+// probeSkipped reports whether every provider serving this model opted out of
+// scheduled probing. One sibling with checks on keeps the model scheduled; the
+// walk itself skips the opted-out providers (probeAnyProvider).
 func (g *gateway) probeSkipped(id string) bool {
 	if g.store == nil {
 		return false
 	}
-	u := g.probeTarget(id)
-	if u == nil {
+	ups := g.probeProviders(id)
+	if len(ups) == 0 {
 		return false
 	}
-	return g.store.probeDisabled(u.addr)
+	for _, u := range ups {
+		if !g.store.probeDisabled(u.addr) {
+			return false
+		}
+	}
+	return true
 }
 
 // probeDue reports whether a model is due for a check. A model never probed is
@@ -617,7 +667,7 @@ func (p *prober) loop(interval, retry time.Duration) {
 // sweepDue starts a sweep of the models that are due, if none is running.
 func (p *prober) sweepDue(interval, retry time.Duration) {
 	ids := p.g.dueProbeIDs(interval, retry, time.Now())
-	if len(ids) == 0 || !p.start(ids) {
+	if len(ids) == 0 || !p.startScheduled(ids) {
 		return
 	}
 }

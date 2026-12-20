@@ -1639,7 +1639,7 @@ func annotateBoardHealth(g *gateway, boards []board, snap *snapshot) {
 			// Best provider's health, matching auto-route ordering: a cooled
 			// winner provider must not mark the model failed while a sibling
 			// provider is healthy.
-			h, rec := bestModelHealth(g, snap, e.Model, learned, probes, now)
+			h, rec, _ := bestModelHealth(g, snap, e.Model, learned, probes, now)
 			e.State = candidateState(h, rec, now)
 			if h.EWMAms > 0 {
 				e.LatencyMS = int64(h.EWMAms)

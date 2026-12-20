@@ -228,8 +228,8 @@ dl.spec dd.mono{font-weight:400}
 .modal{width:100%; max-width:480px; background:var(--surface); border:1px solid var(--border-strong); border-radius:12px; box-shadow:var(--shadow-pop)}
 .modal-head{display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--border)}
 .modal-head h2{font-size:13px; font-weight:650; letter-spacing:.02em}
-.modal-head .close{border:0; background:transparent; color:var(--muted); cursor:pointer; padding:2px; line-height:0}
-.modal-head .close:hover{color:var(--fg)}
+.close{border:0; background:transparent; color:var(--muted); cursor:pointer; padding:2px; line-height:0}
+.close:hover{color:var(--fg)}
 .modal-body{padding:16px}
 .modal-foot{display:flex; justify-content:flex-end; gap:8px; padding:12px 16px; border-top:1px solid var(--border)}
 .stack{display:flex; flex-direction:column; gap:12px}
@@ -272,7 +272,7 @@ table.tbl.model-tbl th:nth-child(5),table.tbl.model-tbl td:nth-child(5){width:11
 table.tbl.model-tbl th:nth-child(6),table.tbl.model-tbl td:nth-child(6){width:58px}
 table.tbl.model-tbl th:nth-child(7),table.tbl.model-tbl td:nth-child(7){width:148px}
 
-.model-filter{width:230px}
+.model-filter,.rt-filter{width:230px}
 .model-id{overflow-wrap:anywhere}
 .model-src{color:var(--muted); font-size:11px}
 .model-addr{color:var(--muted); font-size:11px; font-family:var(--mono)}
@@ -338,7 +338,7 @@ table.tbl.route-tbl th,table.tbl.route-tbl td{overflow:hidden}
 @media (max-width:700px){
   .panel-head.tools-wrap{flex-wrap:wrap; gap:8px}
   .panel-head.tools-wrap .tools{flex-wrap:wrap; width:100%}
-  .model-filter{width:100%; flex:1 1 100%}
+  .model-filter,.rt-filter{width:100%; flex:1 1 100%}
   .entry{border-bottom:1px solid var(--border); padding:9px 0}
   .entry:last-child{border-bottom:0}
   .entry-head{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
@@ -367,8 +367,6 @@ table.tbl.route-tbl th,table.tbl.route-tbl td{overflow:hidden}
 @keyframes pfpulse{0%,100%{opacity:1}50%{opacity:.25}}
 @media (prefers-reduced-motion:reduce){.pf-run .pf-dot{animation:none}}
 .pf-count{margin-left:auto; color:var(--text-2)}
-.pf-x{border:0; background:none; color:var(--muted); font:inherit; font-size:14px; line-height:1; padding:2px 3px; cursor:pointer}
-.pf-x:hover{color:var(--fg)}
 .pf-bar{height:3px; background:var(--fill); border-radius:2px; overflow:hidden}
 .pf-bar i{display:block; height:100%; width:0; background:var(--accent); transition:width .25s linear}
 .pf-list{list-style:none; margin:0; padding:0; overflow:auto; overscroll-behavior:contain}
@@ -376,8 +374,6 @@ table.tbl.route-tbl th,table.tbl.route-tbl td{overflow:hidden}
   padding:5px 9px; border-top:1px solid var(--border); font-size:11.5px; cursor:pointer}
 .pf-row:first-child{border-top:0}
 .pf-row:hover{background:var(--fill)}
-.pf-row .mk{font-family:var(--mono); font-size:11px; color:var(--green)}
-.pf-row.bad .mk{color:var(--red)}
 .pf-row .m{font-family:var(--mono); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg)}
 .pf-row .t{font-family:var(--mono); font-size:10px; color:var(--muted); white-space:nowrap}
 .pf-row .e{grid-column:2 / -1; color:#f3a1a1; font-size:10.5px; line-height:1.35; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:-2px}
@@ -403,8 +399,7 @@ table.tbl.route-tbl th,table.tbl.route-tbl td{overflow:hidden}
 .rt-policy .field{margin-bottom:0; flex:1 1 150px; max-width:190px}
 .rt-policy .inp{width:100%}
 .rt-note{margin-top:10px}
-.rt-filter{width:230px}
-@media (max-width:700px){.rt-filter{width:100%; flex:1 1 100%}.rt-policy .inp{width:100%}}
+@media (max-width:700px){.rt-policy .inp{width:100%}}
 /* provider rows: one row per provider, secondary options behind the gear */
 .prov-rows{display:flex; flex-direction:column; gap:10px}
 .prov-row{border:1px solid var(--border-strong); border-radius:12px; background:var(--surface); box-shadow:var(--shadow-control); padding:10px 14px; display:flex; align-items:center; gap:14px; flex-wrap:wrap; min-width:0}
@@ -524,7 +519,7 @@ table.tbl.route-tbl th,table.tbl.route-tbl td{overflow:hidden}
       <span class="pf-dot" aria-hidden="true"></span>
       <b id="pf-title">Probe sweep</b>
       <span class="pf-count" id="pf-count"></span>
-      <button type="button" class="pf-x" id="pf-close" aria-label="Close probe activity">×</button>
+      <button type="button" class="close" id="pf-close" aria-label="Close probe activity"></button>
     </div>
     <div class="pf-bar" aria-hidden="true"><i id="pf-bar"></i></div>
     <ol class="pf-list" id="pf-rows"></ol>
@@ -888,6 +883,8 @@ function pfProgress(done, total){
 }
 function pfCounts(){
   var c = $("#pf-count");
+  var h = pfHost();
+  if (h) h.classList.toggle("pf-run", !!pfState.running);
   if (!c) return;
   var tail = pfState.total > 0 ? " · " + pfState.done + "/" + pfState.total : "";
   c.textContent = (pfState.running ? "live" : "last") + " · " + pfState.ok + " ok · " + pfState.bad + " failed" + tail;
@@ -907,7 +904,7 @@ function pfPush(data){
   var title = ok ? "ok in " + (data.ms || 0) + "ms" : (err || "failed");
   var row = el("li", {class:"pf-row" + (ok ? "" : " bad"), title:title + " — click to filter Models",
     onclick:function () { pfFocusModel(model); }},
-    el("span", {class:"mk", "aria-hidden":"true"}, ok ? "✓" : "✕"),
+    el("span", {class:"mark " + (ok ? "ok" : "bad"), "aria-hidden":"true"}, el("span", {class:"box"})),
     el("span", {class:"m"}, model),
     el("span", {class:"t"}, ok ? ((data.ms || 0) + "ms") : (data.status ? "HTTP " + data.status : "failed"))
   );
@@ -934,9 +931,13 @@ function pfOnEvent(kind, data){
     pfState.total = data.total || 0;
     pfState.done = data.done || 0;
     pfState.running = pfState.total > 0 && pfState.done < pfState.total;
-    if (!pfState.total) { pfHide(); return; }
-    if (pfState.dismissed) return;
-    pfShow(); pfProgress(pfState.done, pfState.total); pfCounts();
+    pfProgress(pfState.done, pfState.total); pfCounts();
+    // A reconnect resumes counters only: rows from a sweep that began before
+    // this page loaded are not replayed. Never pop an empty panel on load;
+    // the first probe event (or sweep-start) brings it back with content.
+    var list = $("#pf-rows");
+    if (!list || !list.children.length || pfState.dismissed) { pfHide(); return; }
+    pfShow();
     if (!pfState.running) pfScheduleHide();
     return;
   }
@@ -944,6 +945,7 @@ function pfOnEvent(kind, data){
     pfState.ok = 0; pfState.bad = 0; pfState.done = 0; pfState.total = data.total || 0; pfState.running = true;
     pfState.dismissed = false;
     pfClearRows(); pfShow(); pfClearHide();
+    var empty = $("#pf-empty"); if (empty) empty.textContent = "sweep running…";
     if (state.route === "models") pollProbe();
     var t = $("#pf-title"); if (t) t.textContent = "Probe sweep";
     pfProgress(0, pfState.total); pfCounts();
@@ -966,6 +968,7 @@ function pfOnEvent(kind, data){
     if (typeof data.done === "number") pfState.done = data.done;
     if (typeof data.total === "number") pfState.total = data.total;
     var h = $("#pf-title"); if (h) h.textContent = "Sweep complete";
+    var empty = $("#pf-empty"); if (empty) empty.textContent = "waiting for the next sweep…";
     pfProgress(pfState.done, pfState.total); pfCounts();
     if (pfState.dismissed) { pfHide(); return; }
     pfShow(); pfScheduleHide();
@@ -993,8 +996,10 @@ function pfDisconnect(){
   if (pfState.es) { try { pfState.es.close(); } catch (err) {} pfState.es = null; }
   if (pfState.retry) { clearTimeout(pfState.retry); pfState.retry = null; }
 }
+(function () { var x = $("#pf-close"); if (x && !x.firstChild) x.appendChild(svgIcon("close")); })();
 document.addEventListener("click", function (ev) {
-  if (ev.target && ev.target.id === "pf-close") { pfState.dismissed = true; pfHide(); }
+  var x = ev.target && ev.target.closest && ev.target.closest("#pf-close");
+  if (x) { pfState.dismissed = true; pfHide(); }
 });
 document.addEventListener("mouseenter", function (ev) {
   if (ev.target && ev.target.id === "probe-feed" && pfHoverAllowed()) { pfState.hovered = true; pfClearHide(); }
@@ -2433,7 +2438,7 @@ function mountRoutesBoards(routesData, routeOrders){
   }
 
   function pausedRow(r){
-    var resume = el("button", {type:"button", class:"btn sm", onclick:function(){ saveRoute(r, true, Number(r.min_score) || 0); }}, "Resume");
+    var resume = el("button", {type:"button", class:"btn primary sm", onclick:function(){ saveRoute(r, true, Number(r.min_score) || 0); }}, "Resume");
     var forget = el("button", {type:"button", class:"btn ghost sm", title:"Remove this route",
       "aria-label":"Remove route " + r.label, onclick:function(){ forgetRoute(r); }}, "Forget");
     return el("div", {class:"paused-row", dataset:{cat:r.category}},
