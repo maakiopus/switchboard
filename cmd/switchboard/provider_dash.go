@@ -459,7 +459,10 @@ func historyShimScript(prefix string) string {
 	// accepts both forms; pushState re-prefixing always uses the canonical.
 	direct := strings.TrimPrefix(prefix, "/llm")
 	directDecoded := strings.TrimPrefix(decoded, "/llm")
-	return `<script>(function(){var P="` + prefix + `",D="` + decoded + `",P2="` + direct + `",D2="` + directDecoded + `";try{function dec(s){try{return decodeURIComponent(s)}catch(e){return s}}function strip(p){var d=dec(p);if(d.indexOf(D)===0)return d.slice(D.length);if(d.indexOf(D2)===0)return d.slice(D2.length);if(p.indexOf(P)===0)return p.slice(P.length);if(p.indexOf(P2)===0)return p.slice(P2.length);return null}var r=strip(location.pathname);if(r!==null){if(r===""||r.charAt(0)!=="/")r="/"+r;history.replaceState(history.state,"",r+location.search+location.hash);}var ps=history.pushState.bind(history),rs=history.replaceState.bind(history);function w(u){if(typeof u==="string"&&u.charAt(0)==="/"&&strip(u)===null)return D+u;if(u&&typeof u==="object"&&u.origin===location.origin&&strip(u.pathname)===null){u.pathname=D+u.pathname;}return u}history.pushState=function(s,t,u){return ps(s,t,w(u))};history.replaceState=function(s,t,u){return rs(s,t,w(u))};}catch(e){}})();</script>`
+	// Keep the browser URL prefixed. Literal /dashboard base-path strings are
+	// rewritten in JS/HTML, so SPAs see a matching prefixed pathname. Only
+	// re-prefix navigations that escape (unprefixed absolute paths).
+	return `<script>(function(){var P="` + prefix + `",D="` + decoded + `",P2="` + direct + `",D2="` + directDecoded + `";try{function dec(s){try{return decodeURIComponent(s)}catch(e){return s}}function strip(p){var d=dec(p);if(d.indexOf(D)===0)return d.slice(D.length);if(d.indexOf(D2)===0)return d.slice(D2.length);if(p.indexOf(P)===0)return p.slice(P.length);if(p.indexOf(P2)===0)return p.slice(P2.length);return null}var ps=history.pushState.bind(history),rs=history.replaceState.bind(history);function w(u){if(typeof u==="string"&&u.charAt(0)==="/"&&strip(u)===null)return D+u;if(u&&typeof u==="object"&&u.origin===location.origin&&strip(u.pathname)===null){u.pathname=D+u.pathname;}return u}history.pushState=function(s,t,u){return ps(s,t,w(u))};history.replaceState=function(s,t,u){return rs(s,t,w(u))};}catch(e){}})();</script>`
 }
 
 func injectHistoryShim(s, prefix string) string {
@@ -499,6 +502,14 @@ func rewriteDashboardBody(s, prefix, contentType string) string {
 		s = strings.ReplaceAll(s, `"`+tok, `"`+prefix+tok)
 		s = strings.ReplaceAll(s, `'`+tok, `'`+prefix+tok)
 		s = strings.ReplaceAll(s, "`"+tok, "`"+prefix+tok)
+	}
+	// SPA base/route strings (e.g. Tuxevil's ce="/dashboard") must be prefixed
+	// so the router sees the same path the browser is on. Skip already-prefixed
+	// forms (prefix already starts with /llm so the quote+/dashboard shape no
+	// longer appears after the first pass).
+	for _, q := range []string{"\"", "'", "`"} {
+		s = strings.ReplaceAll(s, q+"/dashboard"+q, q+prefix+"/dashboard"+q)
+		s = strings.ReplaceAll(s, q+"/dashboard/", q+prefix+"/dashboard/")
 	}
 	if strings.Contains(contentType, "text/css") {
 		s = strings.ReplaceAll(s, "(/assets/", "("+prefix+"/assets/")
