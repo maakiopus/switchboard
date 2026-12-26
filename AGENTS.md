@@ -244,7 +244,7 @@ ufw allow from <edge-ip> to any port 8080 proto tcp   # on the stack host
 | switchboard | `/opt/switchboard` (sources, env, data), image-only (no build host); upstreams = OFM `:18900` + tuxevil-rotator `:51200` + zen-proxy `:8788` (zen-gated) | private IP `:8080` |
 | tuxevil-rotator | `/opt/tuxevil-rotator` (data/accounts.json holds migrated Codex+Antigravity refresh tokens, 0600), image digest-pinned in unit; file mode (no Postgres, virtual keys unenforced, must stay loopback) | `127.0.0.1:51200` |
 | ofm | `/opt/ofm` (git checkout + node_modules + `bin/bun`) | `127.0.0.1:18900` |
-| gpt-load (DEPRECATED 2026-12-21: stopped, removed from runlevel; data kept) | `/opt/gpt-load` (env, `data/gpt-load.db` + `encryption.key`), image pinned in unit; retained for Codex luna/sol + Gemini keys after the account migration to tuxevil-rotator (its Antigravity pool is TOS-dead) | `127.0.0.1:18902` |
+| gpt-load (DEPRECATED 2026-12-21: in default runlevel, not in switchboard upstream) | `/opt/gpt-load` (env, `data/gpt-load.db` + `encryption.key`), image pinned in unit; only the Google Gemini API-key group is enabled (access key scoped to group 4); kept for Gemini API-key pool/manual use | `127.0.0.1:18902` |
 | zen-proxy | `/opt/zen-proxy` (data: `zen-proxy.json`), image built off-host from `12errh/zen-proxy` main (Bun required — the Zen gateway fingerprints the TLS stack); wired as a zen-gated explicit upstream (`-zen-upstream`, keyless `PROXY_UPSTREAMS` spec kept by `ofm-sync-upstream`); no auto-updater | `127.0.0.1:8788` |
 | logs | `/var/log/{switchboard,ofm,gpt-load,zen-proxy,tuxevil-rotator}` | |
 | updates | updater scripts + `llmstack-update`, cron `17 4 * * *`, webhook `/etc/llmstack/discord-webhook` | |
@@ -278,20 +278,16 @@ Podman quirks on the reference stack host (cost an hour, remember them):
   storage (or assemble it manually — see `SETUP.md` §16), `podman load` it on
   the stack host, then restart the unit.
 
-**gpt-load (deprecated 2026-12-21, removed from the stack):** the multi-credential gateway owns provider pools (e.g. Codex,
+**gpt-load (deprecated 2026-12-21, not wired into switchboard):** the multi-credential gateway owns provider pools (e.g. Codex,
 Antigravity, Gemini AI Studio — create groups as needed). Its Antigravity
 and Codex **subscription accounts were migrated to tuxevil-rotator**
 (decrypt `credentials.data` with PBKDF2/HMAC-domain AES-256-GCM per
 `internal/platform/encryption` upstream, import refresh tokens via the
-rotator CLI); `ofm-sync-upstream` now emits only the rotator upstream (the
-gpt-load line was dropped on 2026-12-21, when gpt-load was removed from the
-stack). gpt-load had stayed wired for Codex models the rotator did not
-dispatch yet (luna/sol) and Gemini keys; its Antigravity pool was TOS-dead
-(appeal page shows
-“active” — the suspension is service-scoped and reproduces in any client). Its
-data, including the AccessKey at `/opt/gpt-load/access-key` (0600), is kept
-at `/opt/gpt-load` for rollback; the `PROXY_UPSTREAMS` line no longer includes
-`http://127.0.0.1:18902|<key>`.
+rotator CLI); `ofm-sync-upstream` emits only the rotator upstream (the
+gpt-load line was dropped on 2026-12-21). gpt-load is in the default
+runlevel but not in `PROXY_UPSTREAMS`; only the Google Gemini API-key group
+is enabled and the access key is scoped to it. Its data, including the
+AccessKey at `/opt/gpt-load/access-key` (0600), is kept at `/opt/gpt-load`.
 The management/login key lives in `/opt/gpt-load/env` (`AUTH_KEY`); the UI is
 loopback-only — reach it via `ssh -L 18902:127.0.0.1:18902 <stack-host>` or the
 Switchboard dashboard's embedded provider view. The image tag is pinned; bump
@@ -342,15 +338,15 @@ ssh <stack-host> 'sudo -n rc-service switchboard restart'
 - Only `update-ofm` and `update-rotator` run from `llmstack-update`
   (rotator: digest pull + unit rewrite + restart + health check, opt-in pin
   at `/usr/local/lib/llmstack/rotator-pinned-digest`); switchboard and
-  zen-proxy are image-only and updated by hand (gpt-load was removed from the
-  stack on 2026-12-21).
+  zen-proxy are image-only and updated by hand (gpt-load is pinned, in
+  runlevel, but not wired into switchboard).
 
 Verify a deploy: local `/healthz` model count, `podman logs` shows `listening` +
 `discord bot connected`, and the edge health URL returns the same count.
 
 **Catalog scope:** `ofm`, `tuxevil-rotator` and `zen-proxy` (zen-gated to the free
-list) are the wired upstreams in the reference deployment (gpt-load was removed
-2026-12-21, data kept at `/opt/gpt-load`); other providers
+list) are the wired upstreams in the reference deployment (gpt-load is not
+wired; data kept at `/opt/gpt-load`); other providers
 are discovered by port scan or added via `PROXY_UPSTREAMS`. `perchai-2api`
 is an optional sibling integration (disabled by default — see §13).
 

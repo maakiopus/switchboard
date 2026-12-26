@@ -471,7 +471,7 @@ ufw allow from <edge-ip> to any port 8080 proto tcp   # on the stack host
 | App | User | Path | Port | Unit | Log |
 |---|---|---|---|---|---|
 | switchboard | `podman` | `/opt/switchboard` | `<private-ip>:8080` | `switchboard` | `/var/log/switchboard/container.log` |
-| gpt-load (DEPRECATED 2026-12-21, stopped) | `podman` | `/opt/gpt-load` | `127.0.0.1:18902` (example) | `gpt-load` | `/var/log/gpt-load/container.log` |
+| gpt-load (DEPRECATED 2026-12-21, runlevel, not wired into switchboard) | `podman` | `/opt/gpt-load` | `127.0.0.1:18902` (example) | `gpt-load` | `/var/log/gpt-load/container.log` |
 | tuxevil-rotator | `podman` | `/opt/tuxevil-rotator` | `127.0.0.1:51200` (example) | `tuxevil-rotator` | `/var/log/tuxevil-rotator/container.log` |
 | ofm (dsh-our-free-model) | service user | `/opt/ofm` | `127.0.0.1:18900` (example) | `ofm` | `/var/log/ofm/service.log` |
 | zen-proxy | `podman` | `/opt/zen-proxy` | `127.0.0.1:8788` (example) | `zen-proxy` | `/var/log/zen-proxy/container.log` |
@@ -488,12 +488,11 @@ Rules:
 
 ## 15B. gpt-load (multi-provider credential pools) — DEPRECATED
 
-> **Deprecated 2026-12-21.** gpt-load was removed from the stack: the
-> service is stopped and deleted from the boot runlevel, and the switchboard
-> upstream line no longer includes it. Its data (`/opt/gpt-load`) is kept for
-> rollback. The tuxevil-rotator (§15 table) now serves the migrated
-> Antigravity and Codex accounts. The notes below describe the old setup and
-> the rollback path.
+> **Deprecated 2026-12-21.** gpt-load is in the default runlevel but not
+> wired into switchboard. Its data (`/opt/gpt-load`) is kept for
+> rollback/manual use. The tuxevil-rotator (§15 table) serves the migrated
+> Antigravity and Codex accounts. Keep only the Google Gemini API-key group
+> enabled and scope the access key to it.
 
 `gpt-load` is an external multi-credential gateway (image pinned in its
 unit). Create groups for the pools you need (e.g. Codex, Antigravity, Gemini
@@ -506,13 +505,12 @@ unit `deploy/stack/tuxevil-rotator.openrc`; install
 `deploy/stack/tuxevil-rotator.env.example` as `/opt/tuxevil-rotator/env` (0600
 podman) before first activating the unit) by decrypting gpt-load's
 credential store (PBKDF2 + HMAC domain key + AES-256-GCM, hex) and importing
-refresh tokens into the rotator. `ofm-sync-upstream` now emits only the
-rotator upstream (the gpt-load line was dropped on 2026-12-21). gpt-load had
-stayed wired for Codex luna/sol dispatch and its Gemini API-key group; its
-Antigravity pool was dead (TOS suspensions) and sank via failed evidence. To
-revert gpt-load: re-enable its unit (`rc-update add gpt-load default &&
-rc-service gpt-load start`) and restore the gpt-load block in
-`ofm-sync-upstream` (the host keeps the pre-removal copy at
+refresh tokens into the rotator. `ofm-sync-upstream` emits only the
+rotator upstream (the gpt-load line was dropped on 2026-12-21). gpt-load is
+not in runlevel or switchboard upstream; if started manually for its Gemini
+API-key pool, keep only that group enabled and scope the access key to it.
+To wire gpt-load back into switchboard: restore the gpt-load block in
+`ofm-sync-upstream` (host keeps pre-removal copy at
 `/usr/local/sbin/ofm-sync-upstream.bak-20261221`), then re-run the sync.
 Rotator runs file-mode (no Postgres): virtual keys are unenforced, so the
 port must stay loopback-only.
@@ -1179,6 +1177,7 @@ codex-lb was removed (2026-11-14); its unit, data, image and updater are
 gone. tuxevil-rotator was also removed then, but **reinstalled 2026-12-12**:
 the Codex and Antigravity subscription accounts were migrated back from
 gpt-load (decrypt-and-import, §15B note) and it served them alongside
-gpt-load. gpt-load was later deprecated and removed from the stack
-(2026-12-21); the rotator is now the only account gateway.
+gpt-load. gpt-load was later deprecated and unwired from switchboard
+(2026-12-21; still in runlevel for its Gemini API-key pool); the rotator is
+the only account gateway wired into switchboard.
 perchai-2api remains installed but disabled.
