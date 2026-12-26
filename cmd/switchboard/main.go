@@ -50,12 +50,12 @@ type config struct {
 	rotateToken         bool
 	discover            bool
 	discoverInt         time.Duration
-	probeTimeout        time.Duration
+	healthTimeout        time.Duration
 	upstreamTimeout     time.Duration
 	trustedProxies      multiFlag
-	modelProbeTimeout   time.Duration
-	modelProbeInterval  time.Duration
-	modelProbeRetry     time.Duration
+	modelHealthTimeout   time.Duration
+	modelHealthInterval  time.Duration
+	modelHealthRetry     time.Duration
 	failover            bool
 	failoverAttempts    int
 	firstTokenTimeout   time.Duration
@@ -92,12 +92,12 @@ func parseFlags() config {
 	flag.BoolVar(&c.rotateToken, "rotate-token", false, "regenerate token on start")
 	flag.BoolVar(&c.discover, "discover", true, "discover local upstreams")
 	flag.DurationVar(&c.discoverInt, "discover-interval", 5*time.Minute, "discovery interval, 0 = startup only")
-	flag.DurationVar(&c.probeTimeout, "probe-timeout", 5*time.Second, "per-upstream port-scan timeout")
+	flag.DurationVar(&c.healthTimeout, "health-timeout", 5*time.Second, "per-upstream port-scan timeout")
 	flag.DurationVar(&c.upstreamTimeout, "upstream-timeout", 12*time.Second, "catalog timeout for explicitly configured upstreams (-upstream/PROXY_UPSTREAMS); they may mint auth tokens before answering")
 	flag.Var(&c.trustedProxies, "trusted-proxy", "IP or CIDR of a reverse proxy whose X-Real-IP/X-Forwarded-For headers are trusted, repeatable (loopback is always trusted)")
-	flag.DurationVar(&c.modelProbeTimeout, "model-probe-timeout", 45*time.Second, "per-model functional check timeout")
-	flag.DurationVar(&c.modelProbeInterval, "model-probe-interval", 6*time.Hour, "scheduled functional checks, 0 = manual only")
-	flag.DurationVar(&c.modelProbeRetry, "model-probe-retry-interval", 15*time.Minute, "retry interval for failed or auto-hidden models, 0 = no retries")
+	flag.DurationVar(&c.modelHealthTimeout, "model-health-timeout", 45*time.Second, "per-model functional check timeout")
+	flag.DurationVar(&c.modelHealthInterval, "model-health-interval", 6*time.Hour, "scheduled functional checks, 0 = manual only")
+	flag.DurationVar(&c.modelHealthRetry, "model-health-retry-interval", 15*time.Minute, "retry interval for failed or auto-hidden models, 0 = no retries")
 	flag.BoolVar(&c.failover, "failover", true, "heuristic failover across candidates before committing a response (dashboard Routing policy overrides once saved)")
 	flag.IntVar(&c.failoverAttempts, "failover-max-attempts", 0, "max candidates tried per request, 0 = every option")
 	flag.DurationVar(&c.firstTokenTimeout, "failover-first-token-timeout", 60*time.Second, "per-attempt budget for headers + first meaningful token before failing over, 0 = no limit")
@@ -203,7 +203,7 @@ type upstream struct {
 }
 
 type snapshot struct {
-	// all keeps every probed upstream, including providers hidden by the
+	// all keeps every healthd upstream, including providers hidden by the
 	// dashboard, so the management UI can show and re-enable them.
 	all       []*upstream
 	upstreams []*upstream
@@ -240,12 +240,12 @@ type gateway struct {
 	tr     *http.Transport
 
 	aa      *aaRanker
-	checker *prober
+	checker *healthChecker
 
 	store  *store
 	dash   *dashAuth
 	bot    *discordBot
-	feed   *probeFeed
+	feed   *healthFeed
 	router *routeHealthMap
 }
 
@@ -281,7 +281,7 @@ func main() {
 		secret:   cfg.secret,
 		zenCache: ".zen-models.json",
 		zenSet:   map[string]bool{},
-		feed:     newProbeFeed(),
+		feed:     newHealthFeed(),
 		router:   newRouteHealthMap(),
 		tr: &http.Transport{
 			Proxy:                 nil,
@@ -298,7 +298,7 @@ func main() {
 				KeepAlive: 30 * time.Second,
 			}).DialContext,
 		},
-		client: &http.Client{Timeout: cfg.probeTimeout},
+		client: &http.Client{Timeout: cfg.healthTimeout},
 		fetch:  &http.Client{Timeout: 15 * time.Second},
 	}
 	g.snap.Store(&snapshot{models: map[string]*upstream{}})
@@ -328,7 +328,7 @@ func main() {
 	}
 
 	g.aa = newAARanker(cfg, &http.Client{Timeout: 20 * time.Second})
-	g.checker = newProber(g)
+	g.checker = newHealthChecker(g)
 
 	// Persistent dashboard state, then auth and the Discord bot that backs 2FA.
 	g.store = openStore(cfg.stateFile)
@@ -343,7 +343,7 @@ func main() {
 		}
 		g.store.startFlusher(15 * time.Second)
 	}
-	// The first probe ran before the store existed, so persisted provider order,
+	// The first health ran before the store existed, so persisted provider order,
 	// hidden providers and hidden models apply only after this re-index.
 	g.reindex()
 	g.bot = newDiscordBot(cfg.discordToken, cfg.discordLogChannel, cfg.discordTwoFAChannel, cfg.discordAllowedUsers)
@@ -361,7 +361,7 @@ func main() {
 	}
 
 	g.aa.start()
-	go g.checker.loop(cfg.modelProbeInterval, cfg.modelProbeRetry)
+	go g.checker.loop(cfg.modelHealthInterval, cfg.modelHealthRetry)
 	g.audit("startup", "switchboard started, %d models", len(g.snap.Load().list))
 
 	mux := http.NewServeMux()
@@ -603,7 +603,7 @@ func sha(b string) []byte {
 	return h[:]
 }
 
-// handleHealth is the unauthenticated liveness probe used by the update
+// handleHealth is the unauthenticated liveness health used by the update
 // scripts now that there is no file token to authenticate with.
 func (g *gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
@@ -1001,7 +1001,11 @@ func (g *gateway) serveInference(w http.ResponseWriter, r *http.Request, start t
 	if pk.stream {
 		s := newSSEWriter(w, sseGrace, sseBeat, keepaliveFrame(r.URL.Path))
 		defer func() {
-			g.noteRequestOutcome(pk.model, u.addr, s.errCode, time.Since(start).Milliseconds(), "")
+			status := s.errCode
+			if status == 0 {
+				status = http.StatusOK
+			}
+			g.noteRequestOutcome(pk.model, u.addr, status, time.Since(start).Milliseconds(), "")
 			s.Close()
 		}()
 		u.proxy.ServeHTTP(s, r)
@@ -1013,11 +1017,11 @@ func (g *gateway) serveInference(w http.ResponseWriter, r *http.Request, start t
 	}
 }
 
-// noteRequestOutcome turns a real inference response into probe evidence: a
+// noteRequestOutcome turns a real inference response into health evidence: a
 // success keeps the streak alive, a failure marks the model bad for routing.
-// Real traffic is the cheapest probe there is, so every answer counts.
+// Real traffic is the cheapest health check there is, so every answer counts.
 func (g *gateway) noteRequestOutcome(model, addr string, status int, ms int64, detail string) {
-	if g.store == nil || model == "" || status == 0 {
+	if model == "" || status == 0 {
 		return
 	}
 	if _, isAuto := parseAutoModel(model); isAuto {
@@ -1030,14 +1034,28 @@ func (g *gateway) noteRequestOutcome(model, addr string, status int, ms int64, d
 		// failover engine uses, so legacy paths cannot poison the ledger.
 		return
 	}
-	rec := probeRecord{At: time.Now().UTC().Round(time.Second), OK: ok, MS: ms, Status: status, Addr: addr}
+	if g.router != nil && addr != "" {
+		if ok {
+			obs := ms
+			if obs < 1 {
+				obs = 1
+			}
+			g.router.observeSuccess(addr, model, obs)
+		} else {
+			g.router.observeFailure(addr, model, status, detail, classifyFailure(status, detail, 0), 0)
+		}
+	}
+	if g.store == nil {
+		return
+	}
+	rec := healthRecord{At: time.Now().UTC().Round(time.Second), OK: ok, MS: ms, Status: status, Addr: addr}
 	if !ok {
 		rec.Error = fmt.Sprintf("request: HTTP %d", status)
 		if detail != "" {
 			rec.Error += " " + detail
 		}
 	}
-	g.store.setProbe(model, rec)
+	g.store.setHealth(model, rec)
 }
 
 func (g *gateway) serveDefault(w http.ResponseWriter, r *http.Request, start time.Time) {
@@ -1429,7 +1447,7 @@ func (g *gateway) refresh() *snapshot {
 		}
 	}
 
-	// Probe concurrently, keep results in ascending-port order.
+	// Health concurrently, keep results in ascending-port order.
 	results := make([]*upstream, len(discovered))
 	sem := make(chan struct{}, 16)
 	var wg sync.WaitGroup
@@ -1439,10 +1457,10 @@ func (g *gateway) refresh() *snapshot {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			u, err := g.probe(port, "")
+			u, err := g.health(port, "")
 			if err != nil {
-				if !errors.Is(err, errProbeSilent) {
-					log.Printf("probe :%d skipped: %v", port, err)
+				if !errors.Is(err, errHealthSilent) {
+					log.Printf("health :%d skipped: %v", port, err)
 				}
 				return
 			}
@@ -1463,7 +1481,7 @@ func (g *gateway) refresh() *snapshot {
 	return g.indexLocked(ordered)
 }
 
-// reindex rebuilds the served catalog from the current probe results after a
+// reindex rebuilds the served catalog from the current health results after a
 // dashboard preference change, without re-running discovery.
 func (g *gateway) reindex() *snapshot {
 	g.mu.Lock()
@@ -1552,13 +1570,13 @@ func (g *gateway) indexLocked(ordered []*upstream) *snapshot {
 				keepPairs[routeKey(u.addr, m)] = true
 			}
 		}
-		g.store.pruneProbes(keepModels)
+		g.store.pruneHealth(keepModels)
 		g.router.prune(keepPairs)
 	}
 	return snap
 }
 
-// buildIndex merges probed upstreams into the served catalog. Hidden providers
+// buildIndex merges healthd upstreams into the served catalog. Hidden providers
 // drop out entirely; hidden models drop out of listing, routing and rankings
 // while staying reachable through the dashboard's provider list.
 func buildIndex(ordered []*upstream, prefs map[string]providerPref, hiddenModels map[string]bool) (*snapshot, int, int) {
@@ -1608,7 +1626,7 @@ func validCatalogID(id string) bool {
 	return true
 }
 
-var errProbeSilent = errors.New("silent")
+var errHealthSilent = errors.New("silent")
 
 func (g *gateway) explicitUpstreams() []*upstream {
 	var out []*upstream
@@ -1701,7 +1719,7 @@ func (g *gateway) markZen(u *upstream, cat *catalog) {
 	u.models = g.filterZen(u.models)
 }
 
-func (g *gateway) probe(port int, apiKey string) (*upstream, error) {
+func (g *gateway) health(port int, apiKey string) (*upstream, error) {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	u := &upstream{
 		name:   addr,
@@ -1720,14 +1738,14 @@ func (g *gateway) probe(port int, apiKey string) (*upstream, error) {
 	u.total = len(cat.ids)
 	g.markZen(u, cat)
 	if len(u.models) == 0 && !u.zen {
-		return nil, errProbeSilent
+		return nil, errHealthSilent
 	}
 	u.proxy = g.newProxy(u)
 	return u, nil
 }
 
 func (g *gateway) fetchCatalog(u *upstream) (*catalog, error) {
-	budget := g.cfg.probeTimeout
+	budget := g.cfg.healthTimeout
 	if u.timeout > 0 {
 		budget = u.timeout
 	}
@@ -1743,7 +1761,7 @@ func (g *gateway) fetchCatalog(u *upstream) (*catalog, error) {
 	}
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return nil, errProbeSilent
+		return nil, errHealthSilent
 	}
 	defer resp.Body.Close()
 
@@ -1756,7 +1774,7 @@ func (g *gateway) fetchCatalog(u *upstream) (*catalog, error) {
 
 	var cr catalogResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&cr); err != nil {
-		return nil, errProbeSilent
+		return nil, errHealthSilent
 	}
 
 	cat := &catalog{entries: map[string]json.RawMessage{}}

@@ -46,7 +46,7 @@ var dashFaviconICO []byte
 //go:embed assets/apple-touch-icon.png
 var dashAppleTouchIcon []byte
 
-// tcpUp is a cheap liveness probe for one upstream address.
+// tcpUp is a cheap liveness health for one upstream address.
 func tcpUp(addr string, timeout time.Duration) bool {
 	conn, err := net.DialTimeout("tcp", addr, timeout)
 	if err != nil {
@@ -240,10 +240,10 @@ func (g *gateway) handleDashAPI(w http.ResponseWriter, r *http.Request, api stri
 		g.dashRoutingGet(w, r)
 	case api == "routing" && method == http.MethodPut:
 		g.dashRoutingPut(w, r, dev)
-	case api == "probe" && method == http.MethodPost:
-		g.dashProbe(w, r)
-	case api == "probes/live" && method == http.MethodGet:
-		g.dashProbeLive(w, r)
+	case (api == "health" || api == "probe") && method == http.MethodPost:
+		g.dashHealth(w, r)
+	case (api == "health/live" || api == "probes/live") && method == http.MethodGet:
+		g.dashHealthLive(w, r)
 	case api == "aliases" && method == http.MethodGet:
 		g.dashAliasesGet(w, r)
 	case api == "aliases" && method == http.MethodPost:
@@ -433,11 +433,11 @@ func (g *gateway) dashOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	probeSummary := map[string]any{"ok": 0, "failed": 0, "never": 0}
+	healthSummary := map[string]any{"ok": 0, "failed": 0, "never": 0}
 	if g.store != nil {
-		probes := g.store.probes()
+		health := g.store.health()
 		okCount, failCount := 0, 0
-		for _, rec := range probes {
+		for _, rec := range health {
 			if rec.OK {
 				okCount++
 			} else {
@@ -448,7 +448,7 @@ func (g *gateway) dashOverview(w http.ResponseWriter, r *http.Request) {
 		if never < 0 {
 			never = 0
 		}
-		probeSummary = map[string]any{"ok": okCount, "failed": failCount, "never": never}
+		healthSummary = map[string]any{"ok": okCount, "failed": failCount, "never": never}
 	}
 
 	discord := map[string]any{"enabled": false, "connected": false, "channel": ""}
@@ -496,7 +496,7 @@ func (g *gateway) dashOverview(w http.ResponseWriter, r *http.Request) {
 			return map[string]any{"enabled": enabled, "total": len(prefs)}
 		}(),
 		"rankings": rankings,
-		"probes":   probeSummary,
+		"health":   healthSummary,
 		"tokens":   map[string]any{"total": len(tokens), "active": active},
 		"discord":  discord,
 	})
@@ -523,7 +523,7 @@ type providerOut struct {
 	Total   int    `json:"total"`
 	Zen     bool   `json:"zen"`
 	Origin  string `json:"origin"`
-	NoProbe bool   `json:"no_probe"`
+	NoHealth bool   `json:"no_probe"`
 	Hidden  bool   `json:"hidden"`
 	Order   int    `json:"order"`
 	Up      bool   `json:"up"`
@@ -541,13 +541,13 @@ func (g *gateway) providerList() []providerOut {
 		p := prefs[u.addr]
 		out = append(out, providerOut{
 			Key: u.addr, Name: providerDisplayName(u.name, p.Label), Label: p.Label, Addr: u.addr, Models: len(u.models),
-			Total: u.total, Zen: u.zen, Origin: u.origin, NoProbe: p.NoProbe, Hidden: p.Hidden, Order: p.Order, Up: len(u.models) > 0,
+			Total: u.total, Zen: u.zen, Origin: u.origin, NoHealth: p.NoHealth, Hidden: p.Hidden, Order: p.Order, Up: len(u.models) > 0,
 			DashboardPort: p.DashboardPort, DashboardPortResolved: resolveDashboardPort(u, p.DashboardPort),
 			idx: i,
 		})
 	}
 	// Snapshot order is the default; explicit dashboard order wins, ties keep
-	// the probe order so the list does not jump around before it is saved.
+	// the health order so the list does not jump around before it is saved.
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Order != out[j].Order {
 			return out[i].Order < out[j].Order
@@ -565,7 +565,7 @@ func (g *gateway) dashProvidersPut(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Order          []string          `json:"order"`
 		Hidden         []string          `json:"hidden"`
-		NoProbe        []string          `json:"no_probe"`
+		NoHealth        []string          `json:"no_probe"`
 		DashboardPorts map[string]int    `json:"dashboard_ports"`
 		Labels         map[string]string `json:"labels"`
 	}
@@ -577,7 +577,7 @@ func (g *gateway) dashProvidersPut(w http.ResponseWriter, r *http.Request) {
 	for _, u := range g.snap.Load().all {
 		known[u.addr] = true
 	}
-	for _, list := range [][]string{body.Order, body.Hidden, body.NoProbe} {
+	for _, list := range [][]string{body.Order, body.Hidden, body.NoHealth} {
 		for _, k := range list {
 			if !known[k] {
 				errJSON(w, http.StatusBadRequest, "unknown provider "+k)
@@ -640,14 +640,14 @@ func (g *gateway) dashProvidersPut(w http.ResponseWriter, r *http.Request) {
 		}
 		labels[addr] = label
 	}
-	g.store.setProviderPrefsAll(body.Order, body.Hidden, body.NoProbe)
+	g.store.setProviderPrefsAll(body.Order, body.Hidden, body.NoHealth)
 	for addr, port := range body.DashboardPorts {
 		g.store.setDashboardPort(addr, port)
 	}
 	if len(labels) > 0 {
 		g.store.setProviderLabels(labels)
 	}
-	g.audit("providers", "order/hidden/probe updated (%d ordered, %d hidden, %d probe-off, %d labels)", len(body.Order), len(body.Hidden), len(body.NoProbe), len(labels))
+	g.audit("providers", "order/hidden/health updated (%d ordered, %d hidden, %d health-off, %d labels)", len(body.Order), len(body.Hidden), len(body.NoHealth), len(labels))
 	g.reindex()
 	writeJSON(w, 200, map[string]any{"ok": true, "providers": g.providerList()})
 }
@@ -750,7 +750,7 @@ func (g *gateway) dashTokenAction(w http.ResponseWriter, r *http.Request, api st
 
 // ---------------------------------------------------------------- models
 
-// catalogSize counts distinct model ids across every probed provider, hidden
+// catalogSize counts distinct model ids across every healthd provider, hidden
 // or not, so the dashboard can say "41 of 45 served".
 func catalogSize(snap *snapshot) int {
 	seen := map[string]bool{}
@@ -777,15 +777,15 @@ type modelOut struct {
 	Slug   string `json:"slug,omitempty"`
 	AAName string `json:"aa_name,omitempty"`
 	Source string `json:"source"`
-	// Probe is the last functional check for this id, "" when never checked.
-	Probe *probeRecord `json:"probe,omitempty"`
+	// Health is the last functional check for this id, "" when never checked.
+	Health *healthRecord `json:"health,omitempty"`
 }
 
 type modelGroup struct {
 	Provider string     `json:"provider"`
 	Origin   string     `json:"origin"`
 	Addr     string     `json:"addr"`
-	NoProbe  bool       `json:"no_probe"`
+	NoHealth  bool       `json:"no_health"`
 	Hidden   bool       `json:"hidden"`
 	Up       bool       `json:"up"`
 	Models   []modelOut `json:"models"`
@@ -818,9 +818,9 @@ func (g *gateway) dashModelsGet(w http.ResponseWriter, r *http.Request) {
 		matched, _ = aaMatch(all, ds, g.effectiveAliases())
 	}
 
-	probes := map[string]probeRecord{}
+	health := map[string]healthRecord{}
 	if g.store != nil {
-		probes = g.store.probes()
+		health = g.store.health()
 	}
 	shared := map[string]int{}
 	for _, u := range snap.all {
@@ -831,7 +831,7 @@ func (g *gateway) dashModelsGet(w http.ResponseWriter, r *http.Request) {
 	groups := make([]modelGroup, 0, len(snap.all))
 	for _, u := range snap.all {
 		providerHidden := prefs[u.addr].Hidden
-		grp := modelGroup{Provider: providerDisplayName(u.name, prefs[u.addr].Label), Origin: u.origin, Addr: u.addr, NoProbe: prefs[u.addr].NoProbe, Hidden: providerHidden, Up: len(u.models) > 0}
+		grp := modelGroup{Provider: providerDisplayName(u.name, prefs[u.addr].Label), Origin: u.origin, Addr: u.addr, NoHealth: prefs[u.addr].NoHealth, Hidden: providerHidden, Up: len(u.models) > 0}
 		for _, id := range u.models {
 			reason := g.store.hideReason(id)
 			out := modelOut{
@@ -854,8 +854,8 @@ func (g *gateway) dashModelsGet(w http.ResponseWriter, r *http.Request) {
 			if slug, ok := storeAliases[id]; ok {
 				out.Source, out.Slug = "override", slug
 			}
-			if rec, ok := probes[id]; ok && (rec.Addr == "" || rec.Addr == u.addr) {
-				out.Probe = &rec
+			if rec, ok := health[id]; ok && (rec.Addr == "" || rec.Addr == u.addr) {
+				out.Health = &rec
 			}
 			grp.Models = append(grp.Models, out)
 		}
@@ -866,7 +866,7 @@ func (g *gateway) dashModelsGet(w http.ResponseWriter, r *http.Request) {
 		return prefs[groups[i].Addr].Order < prefs[groups[j].Addr].Order
 	})
 	failed := make([]string, 0, 4)
-	for id, rec := range probes {
+	for id, rec := range health {
 		if !rec.OK && !hidden[id] {
 			failed = append(failed, id)
 		}
@@ -895,7 +895,7 @@ func (g *gateway) dashModelsPut(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Models []string `json:"models"`
 		Hidden bool     `json:"hidden"`
-		// Auto marks the hide as reversible by the probe flow (bulk hide of
+		// Auto marks the hide as reversible by the health flow (bulk hide of
 		// failing models); manual hides omit it.
 		Auto bool `json:"auto"`
 	}
@@ -1029,13 +1029,13 @@ func (g *gateway) autoRouteRow(key string) autoRouteRow {
 	return autoRouteRow{Category: key}
 }
 
-// ---------------------------------------------------------------- probes
+// ---------------------------------------------------------------- health
 
-// dashProbe starts a functional check sweep. An empty model list means every
+// dashHealth starts a functional check sweep. An empty model list means every
 // served model; a provider address checks that provider's models now, even
 // when its scheduled checks are off (the manual override). Checks run in the
 // background so the request returns at once.
-func (g *gateway) dashProbe(w http.ResponseWriter, r *http.Request) {
+func (g *gateway) dashHealth(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Models   []string `json:"models"`
 		Provider string   `json:"provider"`
@@ -1055,17 +1055,17 @@ func (g *gateway) dashProbe(w http.ResponseWriter, r *http.Request) {
 	ids := body.Models
 	provider := strings.TrimSpace(body.Provider)
 	if provider != "" {
-		ids = g.providerProbeIDs(provider)
+		ids = g.providerHealthIDs(provider)
 		if len(ids) == 0 {
 			errJSON(w, http.StatusBadRequest, "provider "+provider+" has no models to check")
 			return
 		}
 	}
 	if len(ids) == 0 {
-		ids = g.probeAllIDs()
+		ids = g.healthAllIDs()
 	}
 	if len(ids) > 200 {
-		errJSON(w, http.StatusBadRequest, "at most 200 models per probe request")
+		errJSON(w, http.StatusBadRequest, "at most 200 models per health request")
 		return
 	}
 	for _, id := range ids {
@@ -1079,17 +1079,17 @@ func (g *gateway) dashProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if g.checker == nil {
-		errJSON(w, http.StatusServiceUnavailable, "probe runner unavailable")
+		errJSON(w, http.StatusServiceUnavailable, "health runner unavailable")
 		return
 	}
 	started := false
 	if provider != "" {
-		started = g.checker.startProvider(provider, ids)
+		started = g.checker.startProviderHealth(provider, ids)
 	} else {
 		started = g.checker.start(ids)
 	}
 	if !started {
-		errJSON(w, http.StatusConflict, "a probe sweep is already running")
+		errJSON(w, http.StatusConflict, "a health sweep is already running")
 		return
 	}
 	scope := fmt.Sprintf("%d model(s)", len(ids))
@@ -1098,7 +1098,7 @@ func (g *gateway) dashProbe(w http.ResponseWriter, r *http.Request) {
 	} else if len(body.Models) == 0 {
 		scope = "all served models"
 	}
-	g.audit("probe", "started functional check for %s", scope)
+	g.audit("health", "started functional check for %s", scope)
 	writeJSON(w, 202, map[string]any{"started": true, "models": len(ids)})
 }
 

@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// The per-provider Probe button must work even when scheduled checks are off
+// The per-provider Health button must work even when scheduled checks are off
 // for that provider, while still skipping manually hidden models.
-func TestDashProbeProviderOverride(t *testing.T) {
+func TestDashHealthProviderOverride(t *testing.T) {
 	g, bot, _ := testGateway(t)
 	fp := "0123456789abcdef0123456789abcdef"
 	cookies := loginOnce(t, g, bot, fp)
@@ -36,17 +36,17 @@ func TestDashProbeProviderOverride(t *testing.T) {
 	g.store.setProviderPrefsAll([]string{u.addr}, nil, []string{u.addr})
 	g.store.setModelHidden([]string{"hidden-free"}, true)
 
-	if got := g.providerProbeIDs(u.addr); len(got) != 2 || got[0] != "alpha-free" || got[1] != "beta-free" {
-		t.Fatalf("providerProbeIDs = %v, want [alpha-free beta-free]", got)
+	if got := g.providerHealthIDs(u.addr); len(got) != 2 || got[0] != "alpha-free" || got[1] != "beta-free" {
+		t.Fatalf("providerHealthIDs = %v, want [alpha-free beta-free]", got)
 	}
-	// Bulk probe-all still honours checks-off (nothing served is probeable).
-	if got := g.probeAllIDs(); len(got) != 0 {
-		t.Fatalf("probeAllIDs with checks off = %v, want none", got)
+	// Bulk health-all still honours checks-off (nothing served is healthable).
+	if got := g.healthAllIDs(); len(got) != 0 {
+		t.Fatalf("healthAllIDs with checks off = %v, want none", got)
 	}
 
-	rec := dashReq(g, http.MethodPost, "/dash/api/probe", `{"provider":"127.0.0.1:2455"}`, cookies, fp)
+	rec := dashReq(g, http.MethodPost, "/dash/api/health", `{"provider":"127.0.0.1:2455"}`, cookies, fp)
 	if rec.Code != http.StatusAccepted {
-		t.Fatalf("provider probe: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("provider health: %d %s", rec.Code, rec.Body.String())
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -55,48 +55,48 @@ func TestDashProbeProviderOverride(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("probe sweep did not finish")
+			t.Fatal("health sweep did not finish")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	probes := g.store.probes()
+	health := g.store.health()
 	for _, id := range []string{"alpha-free", "beta-free"} {
-		if pr, ok := probes[id]; !ok || !pr.OK {
-			t.Errorf("%s probe = %+v ok=%v, want passed", id, pr, ok)
+		if pr, ok := health[id]; !ok || !pr.OK {
+			t.Errorf("%s health = %+v ok=%v, want passed", id, pr, ok)
 		}
 	}
-	if _, ok := probes["hidden-free"]; ok {
-		t.Errorf("manually hidden model was probed: %+v", probes["hidden-free"])
+	if _, ok := health["hidden-free"]; ok {
+		t.Errorf("manually hidden model was healthd: %+v", health["hidden-free"])
 	}
 
 	// Unknown provider is a clean 400, not an empty sweep.
-	rec = dashReq(g, http.MethodPost, "/dash/api/probe", `{"provider":"127.0.0.1:9999"}`, cookies, fp)
+	rec = dashReq(g, http.MethodPost, "/dash/api/health", `{"provider":"127.0.0.1:9999"}`, cookies, fp)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown provider: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
-func TestProbeDue(t *testing.T) {
+func TestHealthDue(t *testing.T) {
 	now := time.Now()
-	ok := func(ago time.Duration) probeRecord {
-		return probeRecord{At: now.Add(-ago), OK: true}
+	ok := func(ago time.Duration) healthRecord {
+		return healthRecord{At: now.Add(-ago), OK: true}
 	}
-	fail := func(ago time.Duration) probeRecord {
-		return probeRecord{At: now.Add(-ago)}
+	fail := func(ago time.Duration) healthRecord {
+		return healthRecord{At: now.Add(-ago)}
 	}
 	const normal, retry = 6 * time.Hour, 15 * time.Minute
 
 	cases := []struct {
 		name       string
-		rec        probeRecord
+		rec        healthRecord
 		have       bool
 		autoHidden bool
 		interval   time.Duration
 		retry      time.Duration
 		want       bool
 	}{
-		{"never probed", probeRecord{}, false, false, normal, retry, true},
-		{"zero timestamp", probeRecord{OK: true}, true, false, normal, retry, true},
+		{"never healthd", healthRecord{}, false, false, normal, retry, true},
+		{"zero timestamp", healthRecord{OK: true}, true, false, normal, retry, true},
 		{"fresh ok", ok(time.Minute), true, false, normal, retry, false},
 		{"old ok", ok(7 * time.Hour), true, false, normal, retry, true},
 		{"failed not due", fail(10 * time.Minute), true, false, normal, retry, false},
@@ -107,13 +107,13 @@ func TestProbeDue(t *testing.T) {
 		{"retry disabled old fail", fail(7 * time.Hour), true, false, normal, 0, true},
 	}
 	for _, tc := range cases {
-		if got := probeDue(tc.rec, tc.have, tc.autoHidden, now, tc.interval, tc.retry); got != tc.want {
+		if got := healthDue(tc.rec, tc.have, tc.autoHidden, now, tc.interval, tc.retry); got != tc.want {
 			t.Errorf("%s: due = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
 
-func TestDueProbeIDs(t *testing.T) {
+func TestDueHealthIDs(t *testing.T) {
 	g, _, _ := testGateway(t)
 	u := &upstream{name: "local:2455", addr: "127.0.0.1:2455",
 		models:  []string{"fresh-free", "old-free", "failed-free", "never-free", "auto-free", "manual-free"},
@@ -123,15 +123,15 @@ func TestDueProbeIDs(t *testing.T) {
 	g.snap.Store(snap)
 
 	now := time.Now().UTC()
-	g.store.setProbe("fresh-free", probeRecord{At: now.Add(-time.Minute), OK: true})
-	g.store.setProbe("old-free", probeRecord{At: now.Add(-7 * time.Hour), OK: true})
-	g.store.setProbe("failed-free", probeRecord{At: now.Add(-16 * time.Minute), Status: 500})
-	g.store.setProbe("auto-free", probeRecord{At: now.Add(-time.Hour), OK: true})
+	g.store.setHealth("fresh-free", healthRecord{At: now.Add(-time.Minute), OK: true})
+	g.store.setHealth("old-free", healthRecord{At: now.Add(-7 * time.Hour), OK: true})
+	g.store.setHealth("failed-free", healthRecord{At: now.Add(-16 * time.Minute), Status: 500})
+	g.store.setHealth("auto-free", healthRecord{At: now.Add(-time.Hour), OK: true})
 	g.store.setModelHiddenAuto([]string{"auto-free"}, true, true)
-	g.store.setProbe("manual-free", probeRecord{At: now.Add(-time.Hour), OK: true})
+	g.store.setHealth("manual-free", healthRecord{At: now.Add(-time.Hour), OK: true})
 	g.store.setModelHidden([]string{"manual-free"}, true)
 
-	got := g.dueProbeIDs(6*time.Hour, 15*time.Minute, now)
+	got := g.dueHealthIDs(6*time.Hour, 15*time.Minute, now)
 	want := []string{"auto-free", "failed-free", "never-free", "old-free"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("due = %v, want %v", got, want)
@@ -139,37 +139,37 @@ func TestDueProbeIDs(t *testing.T) {
 
 	// With retries off, failed and auto-hidden models fall back to the normal
 	// interval; manual hides never enter the schedule.
-	got = g.dueProbeIDs(6*time.Hour, 0, now)
+	got = g.dueHealthIDs(6*time.Hour, 0, now)
 	want = []string{"never-free", "old-free"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("due without retries = %v, want %v", got, want)
 	}
 }
 
-func TestProbeStreak(t *testing.T) {
+func TestHealthStreak(t *testing.T) {
 	path := t.TempDir() + "/state.json"
 	st := openStore(path)
-	st.setProbe("m-free", probeRecord{OK: true})
-	st.setProbe("m-free", probeRecord{OK: true})
-	if got := st.probes()["m-free"].Streak; got != 2 {
+	st.setHealth("m-free", healthRecord{OK: true})
+	st.setHealth("m-free", healthRecord{OK: true})
+	if got := st.health()["m-free"].Streak; got != 2 {
 		t.Fatalf("streak after two OKs = %d", got)
 	}
 	st.flush()
-	if got := openStore(path).probes()["m-free"].Streak; got != 2 {
+	if got := openStore(path).health()["m-free"].Streak; got != 2 {
 		t.Fatalf("persisted streak = %d", got)
 	}
 
-	st.setProbe("m-free", probeRecord{Status: 500, Error: "boom"})
-	if got := st.probes()["m-free"].Streak; got != 0 {
+	st.setHealth("m-free", healthRecord{Status: 500, Error: "boom"})
+	if got := st.health()["m-free"].Streak; got != 0 {
 		t.Fatalf("streak after failure = %d", got)
 	}
-	st.setProbe("m-free", probeRecord{OK: true})
-	if got := st.probes()["m-free"].Streak; got != 1 {
+	st.setHealth("m-free", healthRecord{OK: true})
+	if got := st.health()["m-free"].Streak; got != 1 {
 		t.Fatalf("streak after recovery = %d", got)
 	}
 }
 
-func TestProbeAutoHidesFailure(t *testing.T) {
+func TestHealthAutoHidesFailure(t *testing.T) {
 	g, _, _ := testGateway(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
@@ -190,8 +190,8 @@ func TestProbeAutoHidesFailure(t *testing.T) {
 	if got := g.store.hideReason("broken-free"); got != hideAuto {
 		t.Fatalf("hide reason = %q", got)
 	}
-	if rec := g.store.probes()["broken-free"]; rec.OK || rec.Streak != 0 {
-		t.Fatalf("probe record = %+v", rec)
+	if rec := g.store.health()["broken-free"]; rec.OK || rec.Streak != 0 {
+		t.Fatalf("health record = %+v", rec)
 	}
 	events := g.store.events(1)
 	if len(events) != 1 || events[0].Kind != "models" || !strings.Contains(events[0].Message, "failed check") {
@@ -222,7 +222,7 @@ func TestAutoHideSkipsManual(t *testing.T) {
 	}
 }
 
-func TestProbeStreakThroughSweep(t *testing.T) {
+func TestHealthStreakThroughSweep(t *testing.T) {
 	g, _, _ := testGateway(t)
 	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -236,11 +236,11 @@ func TestProbeStreakThroughSweep(t *testing.T) {
 	g.snap.Store(snap)
 
 	g.checker.sweep([]string{"ok-free"})
-	if got := g.store.probes()["ok-free"].Streak; got != 1 {
+	if got := g.store.health()["ok-free"].Streak; got != 1 {
 		t.Fatalf("streak after one sweep = %d", got)
 	}
 	g.checker.sweep([]string{"ok-free"})
-	if got := g.store.probes()["ok-free"].Streak; got != 2 {
+	if got := g.store.health()["ok-free"].Streak; got != 2 {
 		t.Fatalf("streak after two sweeps = %d", got)
 	}
 }
@@ -282,8 +282,8 @@ func TestQuotaNeverAutoHides(t *testing.T) {
 	snap.list = []string{"capped-free", "broken-free"}
 	g.snap.Store(snap)
 
-	g.store.setProbe("capped-free", probeRecord{Status: 429, Error: "HTTP 429: Free usage limit reached"})
-	g.store.setProbe("broken-free", probeRecord{Status: 502, Error: "HTTP 502: bad gateway"})
+	g.store.setHealth("capped-free", healthRecord{Status: 429, Error: "HTTP 429: Free usage limit reached"})
+	g.store.setHealth("broken-free", healthRecord{Status: 502, Error: "HTTP 502: bad gateway"})
 	g.autoHideFailed([]string{"capped-free", "broken-free"})
 
 	if g.store.hideReason("capped-free") != "" {
@@ -304,19 +304,19 @@ func TestQuotaNeverAutoHides(t *testing.T) {
 	}
 }
 
-func TestProbeErrTextExtractsMessage(t *testing.T) {
+func TestHealthErrTextExtractsMessage(t *testing.T) {
 	cases := map[string]string{
 		`HTTP 429: {"error":{"message":"Free usage limit reached","type":"FreeUsageLimitError"}}`: "HTTP 429: Free usage limit reached",
 		`HTTP 500: {"message":"boom"}`: "HTTP 500: boom",
 		`HTTP 502: plain text failure`: "HTTP 502: plain text failure",
 	}
 	for in, want := range cases {
-		if got := probeErrText(in); got != want {
-			t.Errorf("probeErrText(%q) = %q, want %q", in, got, want)
+		if got := healthErrText(in); got != want {
+			t.Errorf("healthErrText(%q) = %q, want %q", in, got, want)
 		}
 	}
 	long := "HTTP 500: " + strings.Repeat("x", 400)
-	if got := probeErrText(long); len(got) > 160 {
+	if got := healthErrText(long); len(got) > 160 {
 		t.Errorf("long error not truncated: %d chars", len(got))
 	}
 }
@@ -324,7 +324,7 @@ func TestProbeErrTextExtractsMessage(t *testing.T) {
 // A scheduled sweep skips providers that turned checks off, even when the
 // same model is also served by a provider that allows them; a manual sweep
 // still tries the opted-out provider.
-func TestProbeSweepSkipsOptedOutSibling(t *testing.T) {
+func TestHealthSweepSkipsOptedOutSibling(t *testing.T) {
 	g, _, _ := testGateway(t)
 	var hitsA, hitsB atomic.Int32
 	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -344,18 +344,18 @@ func TestProbeSweepSkipsOptedOutSibling(t *testing.T) {
 	g.snap.Store(snap)
 	g.store.setProviderPrefsAll([]string{"a:1", "b:2"}, nil, []string{"a:1"})
 
-	if g.probeSkipped("m") {
+	if g.healthSkipped("m") {
 		t.Fatal("model skipped though b:2 still allows checks")
 	}
 	g.store.setProviderPrefsAll([]string{"a:1", "b:2"}, nil, []string{"a:1", "b:2"})
-	if !g.probeSkipped("m") {
+	if !g.healthSkipped("m") {
 		t.Fatal("model not skipped though every provider opted out")
 	}
 	g.store.setProviderPrefsAll([]string{"a:1", "b:2"}, nil, []string{"a:1"})
 
-	rec := g.probeAnyProvider(context.Background(), "m", true)
+	rec := g.checkAnyProvider(context.Background(), "m", true)
 	if !rec.OK || rec.Addr != "b:2" {
-		t.Fatalf("scheduled probe = %+v, want success from b:2", rec)
+		t.Fatalf("scheduled health = %+v, want success from b:2", rec)
 	}
 	if hitsA.Load() != 0 {
 		t.Fatalf("opted-out provider was hit %d time(s)", hitsA.Load())
@@ -363,33 +363,33 @@ func TestProbeSweepSkipsOptedOutSibling(t *testing.T) {
 
 	hitsA.Store(0)
 	hitsB.Store(0)
-	g.probeAnyProvider(context.Background(), "m", false)
+	g.checkAnyProvider(context.Background(), "m", false)
 	if hitsA.Load() == 0 {
 		t.Fatal("manual sweep should still try the opted-out provider")
 	}
 }
 
-// The probe ledger is keyed by model id: a pinned per-provider result may
+// The health ledger is keyed by model id: a pinned per-provider result may
 // update its own provider's record (or a legacy untagged one) but never
 // overwrite a sibling provider's.
-func TestPinnedProbeKeepsSiblingRecord(t *testing.T) {
+func TestPinnedHealthKeepsSiblingRecord(t *testing.T) {
 	g, _, _ := testGateway(t)
-	g.store.setProbe("m", probeRecord{Addr: "a:1", OK: true})
-	if probeRecordOwns(g.store, "m", "b:2") {
+	g.store.setHealth("m", healthRecord{Addr: "a:1", OK: true})
+	if healthRecordOwns(g.store, "m", "b:2") {
 		t.Fatal("b:2 would clobber a:1's persisted record")
 	}
-	if !probeRecordOwns(g.store, "m", "a:1") {
+	if !healthRecordOwns(g.store, "m", "a:1") {
 		t.Fatal("a:1 should update its own record")
 	}
-	g.store.setProbe("legacy", probeRecord{OK: true})
-	if !probeRecordOwns(g.store, "legacy", "b:2") {
+	g.store.setHealth("legacy", healthRecord{OK: true})
+	if !healthRecordOwns(g.store, "legacy", "b:2") {
 		t.Fatal("legacy untagged record should be updatable")
 	}
 }
 
 // A model whose providers all opted out is not a failure: the check is
 // skipped, not recorded, hidden or fed to health.
-func TestProbeAnyProviderAllOptedOutSkips(t *testing.T) {
+func TestHealthAnyProviderAllOptedOutSkips(t *testing.T) {
 	g, _, _ := testGateway(t)
 	uA := &upstream{name: "a", addr: "a:1", models: []string{"m"}, entries: map[string]json.RawMessage{}}
 	uB := &upstream{name: "b", addr: "b:2", models: []string{"m"}, entries: map[string]json.RawMessage{}}
@@ -397,11 +397,11 @@ func TestProbeAnyProviderAllOptedOutSkips(t *testing.T) {
 	g.snap.Store(snap)
 	g.store.setProviderPrefsAll([]string{"a:1", "b:2"}, nil, []string{"a:1", "b:2"})
 
-	rec := g.probeAnyProvider(context.Background(), "m", true)
+	rec := g.checkAnyProvider(context.Background(), "m", true)
 	if !rec.Skipped || rec.OK {
 		t.Fatalf("record = %+v, want skipped", rec)
 	}
-	if _, ok := g.store.probes()["m"]; ok {
+	if _, ok := g.store.health()["m"]; ok {
 		t.Fatal("skipped check must not be persisted")
 	}
 }
@@ -417,7 +417,7 @@ func TestBestModelHealthLatencyTiebreak(t *testing.T) {
 		routeKey("slow:1", "m"): {Successes: 5, EWMAms: 900},
 		routeKey("fast:2", "m"): {Successes: 5, EWMAms: 100},
 	}
-	h, _, addr := bestModelHealth(g, snap, "m", learned, map[string]probeRecord{}, time.Now())
+	h, _, addr := bestModelHealth(g, snap, "m", learned, map[string]healthRecord{}, time.Now())
 	if addr != "fast:2" || h.EWMAms != 100 {
 		t.Fatalf("best = %s ewma %v, want fast:2 at 100ms", addr, h.EWMAms)
 	}
@@ -444,7 +444,7 @@ func TestScheduledSweepRespectsOptOut(t *testing.T) {
 	g.snap.Store(snap)
 	g.store.setProviderPrefsAll([]string{"a:1", "b:2"}, nil, []string{"a:1"})
 
-	if !g.checker.startScheduled([]string{"m"}) {
+	if !g.checker.startScheduledHealth([]string{"m"}) {
 		t.Fatal("sweep did not start")
 	}
 	deadline := time.Now().Add(5 * time.Second)

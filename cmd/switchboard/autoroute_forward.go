@@ -77,7 +77,7 @@ func (g *gateway) autoCandidates(cat autoRouteCategory, minScore float64) []rout
 				ProviderIdx: g.providerIndex(snap, u.addr),
 			})
 		}
-		g.sortCandidates(per, g.probeMap(), snap)
+		g.sortCandidates(per, g.healthMap(), snap)
 		out = append(out, per...)
 	}
 	return out
@@ -111,7 +111,7 @@ func (g *gateway) autoDoContext(ctx context.Context, r *http.Request, u *upstrea
 
 // routeFailureRecordable reports whether an upstream answer is evidence about
 // that model's availability. A plain 400/422 is usually the caller's body and
-// must not poison the model's probe record; model-specific refusals (plan
+// must not poison the model's health record; model-specific refusals (plan
 // gating, unknown model) are still recorded.
 func routeFailureRecordable(status int, detail string) bool {
 	switch {
@@ -128,18 +128,18 @@ func routeFailureRecordable(status int, detail string) bool {
 	return false
 }
 
-func (g *gateway) setFailureProbe(id, addr string, status int, detail, prefix string) {
+func (g *gateway) setFailureHealth(id, addr string, status int, detail, prefix string) {
 	if g.store == nil {
 		return
 	}
-	errText := probeErrText(detail)
+	errText := healthErrText(detail)
 	if status > 0 && !strings.HasPrefix(errText, "HTTP ") {
 		errText = fmt.Sprintf("HTTP %d: %s", status, errText)
 	}
 	if strings.TrimSpace(errText) == "" {
 		errText = "request failed"
 	}
-	g.store.setProbe(id, probeRecord{At: time.Now().UTC().Round(time.Second), Status: status, Error: prefix + errText, Addr: addr})
+	g.store.setHealth(id, healthRecord{At: time.Now().UTC().Round(time.Second), Status: status, Error: prefix + errText, Addr: addr})
 }
 
 // copyRequestHeaders copies end-to-end headers, dropping hop-by-hop ones and the

@@ -52,8 +52,8 @@ func TestBoardEntryHealthStates(t *testing.T) {
 	// ranker has a zero TTL, which staleLocked treats as always-stale.
 	g.aa.ttl = 24 * time.Hour
 	g.aa.cache.Scraped = &aaScrape{FetchedAt: time.Now(), Models: map[string]map[string]float64{"sharp-free": {"frontiercode-2-0": 0.6}}}
-	g.store.setProbe("sharp-free", probeRecord{At: time.Now(), OK: true, MS: 120})
-	g.store.setProbe("blunt-free", probeRecord{At: time.Now(), Status: 500, Error: "boom"})
+	g.store.setHealth("sharp-free", healthRecord{At: time.Now(), OK: true, MS: 120})
+	g.store.setHealth("blunt-free", healthRecord{At: time.Now(), Status: 500, Error: "boom"})
 
 	payload, code, msg := g.buildRankings("auto-coding", 25, false, true, 0)
 	if code != 0 {
@@ -272,9 +272,9 @@ func TestAutoRouteCandidatesPreferSmart(t *testing.T) {
 	cat, _ := autoRouteCategoryByKey("coding")
 	// The strongest model just failed a check: it sinks below the rest, but
 	// among the non-failed, score decides — unproven blunt (30) beats
-	// probe-proven dull (10).
-	g.store.setProbe("sharp-free", probeRecord{At: time.Now(), Status: 429, Error: "quota"})
-	g.store.setProbe("dull-free", probeRecord{At: time.Now(), OK: true, MS: 10})
+	// health-proven dull (10).
+	g.store.setHealth("sharp-free", healthRecord{At: time.Now(), Status: 429, Error: "quota"})
+	g.store.setHealth("dull-free", healthRecord{At: time.Now(), OK: true, MS: 10})
 
 	all := g.autoRouteCandidates(cat, 0)
 	if len(all) != 3 {
@@ -340,7 +340,7 @@ func TestAutoRouteFailover(t *testing.T) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 	// The quota-dead model is remembered as evidence for the next request.
-	if pr := g.store.probes()["sharp-free"]; pr.OK || pr.Status != 429 {
+	if pr := g.store.health()["sharp-free"]; pr.OK || pr.Status != 429 {
 		t.Fatalf("failure not recorded: %+v", pr)
 	}
 	// And the next request starts at the healthy candidate.
@@ -545,7 +545,7 @@ func TestAutoRouteFailoverBeyondThreeCandidates(t *testing.T) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 	for _, m := range models[:3] {
-		if pr := g.store.probes()[m]; pr.OK || pr.Status != http.StatusTooManyRequests {
+		if pr := g.store.health()[m]; pr.OK || pr.Status != http.StatusTooManyRequests {
 			t.Fatalf("%s failure not recorded: %+v", m, pr)
 		}
 	}

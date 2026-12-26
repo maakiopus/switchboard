@@ -4,7 +4,7 @@ package main
 //
 // An explicit model request used to be one attempt against the provider that
 // won the catalog merge, and an auto:<category> request walked candidates in
-// probe-evidence order only. This file is the shared attempt engine for both:
+// health-evidence order only. This file is the shared attempt engine for both:
 //
 //   - candidates are (model, provider) pairs, ordered by tier, cooldown,
 //     recent outcome evidence, a smoothed success rate, EWMA latency, then the
@@ -18,9 +18,9 @@ package main
 //     body, and recording it would poison the model's health;
 //   - every recordable outcome feeds per-(provider, model) health in memory
 //     (success/failure counts, EWMA latency, failure streak, cooldown until,
-//     last-30 outcome ring) and, for the dashboard's probe ledger, the
-//     persisted probe record. Health is learned again after a restart from
-//     probe records plus live traffic; cooldowns are short except quota.
+//     last-30 outcome ring) and, for the dashboard's health ledger, the
+//     persisted health record. Health is learned again after a restart from
+//     health records plus live traffic; cooldowns are short except quota.
 //
 // Failover needs a replayable body, so it applies to peeked requests
 // (pk.raw set). Unpeeked bodies keep the legacy single-attempt proxy path.
@@ -101,7 +101,7 @@ func (h candHealth) successRate() float64 {
 
 // evidenceRank buckets recent evidence: proven recently (0), unknown (1),
 // recently failed (2). A failure streak outranks older successes.
-func evidenceRank(h candHealth, rec *probeRecord, haveProbe bool) int {
+func evidenceRank(h candHealth, rec *healthRecord, haveHealth bool) int {
 	if h.FailStreak > 0 {
 		return 2
 	}
@@ -111,7 +111,7 @@ func evidenceRank(h candHealth, rec *probeRecord, haveProbe bool) int {
 	if h.total() > 0 {
 		return 2
 	}
-	if !haveProbe {
+	if !haveHealth {
 		return 1
 	}
 	if rec.OK {
@@ -214,7 +214,7 @@ func (r *routeHealthMap) observeFailure(addr, model string, status int, errText 
 	h.Failures++
 	h.FailStreak++
 	h.LastStatus = status
-	h.LastErr = probeErrText(errText)
+	h.LastErr = healthErrText(errText)
 	h.LastAt = now
 	until := now.Add(cooldownFor(cls, retryAfter, h.FailStreak))
 	if until.After(h.CooldownUntil) {
@@ -318,14 +318,14 @@ func (r *routeHealthMap) cooledCount(now time.Time) int {
 // model whose winner provider is cooled while a sibling provider is healthy.
 // The comparison is compareHealth - the same order failover and the explicit
 // candidate sort use - so the reported provider is the one tried first.
-func bestModelHealth(g *gateway, snap *snapshot, model string, learned map[string]candHealth, probes map[string]probeRecord, now time.Time) (candHealth, *probeRecord, string) {
+func bestModelHealth(g *gateway, snap *snapshot, model string, learned map[string]candHealth, health map[string]healthRecord, now time.Time) (candHealth, *healthRecord, string) {
 	if snap == nil {
-		h, rec := healthFrom(learned, "", model, probes)
+		h, rec := healthFrom(learned, "", model, health)
 		return h, rec, ""
 	}
 	ups := snap.providersFor(model)
 	if len(ups) == 0 {
-		// Hidden-provider fallback mirrors probeTarget.
+		// Hidden-provider fallback mirrors healthTarget.
 		for _, u := range snap.all {
 			for _, m := range u.models {
 				if m == model {
@@ -336,11 +336,11 @@ func bestModelHealth(g *gateway, snap *snapshot, model string, learned map[strin
 		}
 	}
 	var bestH candHealth
-	var bestRec *probeRecord
+	var bestRec *healthRecord
 	bestAddr := ""
 	found := false
 	for _, u := range ups {
-		h, rec := healthFrom(learned, u.addr, model, probes)
+		h, rec := healthFrom(learned, u.addr, model, health)
 		if !found {
 			bestH, bestRec, bestAddr, found = h, rec, u.addr, true
 			continue
@@ -350,15 +350,15 @@ func bestModelHealth(g *gateway, snap *snapshot, model string, learned map[strin
 		}
 	}
 	if !found {
-		h, rec := healthFrom(learned, "", model, probes)
+		h, rec := healthFrom(learned, "", model, health)
 		return h, rec, ""
 	}
 	return bestH, bestRec, bestAddr
 }
 
-func healthFrom(learned map[string]candHealth, addr, model string, probes map[string]probeRecord) (candHealth, *probeRecord) {
-	var rec *probeRecord
-	if r, have := probes[model]; have {
+func healthFrom(learned map[string]candHealth, addr, model string, health map[string]healthRecord) (candHealth, *healthRecord) {
+	var rec *healthRecord
+	if r, have := health[model]; have {
 		// A record tagged with another provider describes that provider's
 		// copy only — it must not sink (or bless) this provider's candidate.
 		// Legacy untagged records apply everywhere until the next sweep.
@@ -400,7 +400,7 @@ func compareCooled(a, b candHealth, now time.Time) int {
 
 // compareFailedEvidence sinks only the recently-failed evidence class (2).
 // Auto routes use it so score — not proven-vs-unproven — separates the rest.
-func compareFailedEvidence(a, b candHealth, aRec *probeRecord, bRec *probeRecord) int {
+func compareFailedEvidence(a, b candHealth, aRec *healthRecord, bRec *healthRecord) int {
 	fa := evidenceRank(a, aRec, aRec != nil) == 2
 	fb := evidenceRank(b, bRec, bRec != nil) == 2
 	switch {
@@ -432,7 +432,7 @@ func compareSuccessLatency(a, b candHealth) int {
 	return 0
 }
 
-func compareHealth(a, b candHealth, aRec *probeRecord, bRec *probeRecord, now time.Time) int {
+func compareHealth(a, b candHealth, aRec *healthRecord, bRec *healthRecord, now time.Time) int {
 	if c := compareCooled(a, b, now); c != 0 {
 		return c
 	}
@@ -475,7 +475,7 @@ func (c failClass) String() string {
 
 // recordableFailure reports whether a failed outcome is evidence about the
 // candidate at all (its classifier is not terminal-client-error). Shared by
-// probe outcomes, real-traffic probe writes, and learned-health updates so
+// health outcomes, real-traffic health writes, and learned-health updates so
 // the three ledgers gate identically — including 402 quota and the
 // transient 408/409/412/416 classes the classifier assigns.
 func recordableFailure(status int, detail string) bool {
@@ -630,26 +630,26 @@ func (g *gateway) providerIndex(snap *snapshot, addr string) int {
 func (g *gateway) explicitCandidates(model string, snap *snapshot) []routeCandidate {
 	ups := snap.providersFor(model)
 	out := make([]routeCandidate, 0, len(ups))
-	probes := g.probeMap()
+	health := g.healthMap()
 	for i, u := range ups {
 		out = append(out, routeCandidate{
 			Model: model, Up: u, Tier: 0, ProviderIdx: i,
 		})
 	}
-	g.sortCandidates(out, probes, snap)
+	g.sortCandidates(out, health, snap)
 	return out
 }
 
-func (g *gateway) probeMap() map[string]probeRecord {
+func (g *gateway) healthMap() map[string]healthRecord {
 	if g.store == nil {
-		return map[string]probeRecord{}
+		return map[string]healthRecord{}
 	}
-	return g.store.probes()
+	return g.store.health()
 }
 
 // sortCandidates orders candidates within their tier by learned health, then
 // AA score, then provider order, then model id. Tiers never interleave.
-func (g *gateway) sortCandidates(cands []routeCandidate, probes map[string]probeRecord, snap *snapshot) {
+func (g *gateway) sortCandidates(cands []routeCandidate, health map[string]healthRecord, snap *snapshot) {
 	now := time.Now()
 	var learned map[string]candHealth
 	if g.router != nil {
@@ -661,11 +661,11 @@ func (g *gateway) sortCandidates(cands []routeCandidate, probes map[string]probe
 	type scored struct {
 		c   routeCandidate
 		h   candHealth
-		rec *probeRecord
+		rec *healthRecord
 	}
 	decorated := make([]scored, len(cands))
 	for i, c := range cands {
-		h, rec := healthFrom(learned, c.Up.addr, c.Model, probes)
+		h, rec := healthFrom(learned, c.Up.addr, c.Model, health)
 		c.Reason = candidateReason(c, h, rec, now)
 		decorated[i] = scored{c: c, h: h, rec: rec}
 	}
@@ -690,7 +690,7 @@ func (g *gateway) sortCandidates(cands []routeCandidate, probes map[string]probe
 	}
 }
 
-func candidateReason(c routeCandidate, h candHealth, rec *probeRecord, now time.Time) string {
+func candidateReason(c routeCandidate, h candHealth, rec *healthRecord, now time.Time) string {
 	parts := []string{}
 	switch {
 	case h.cooled(now):
@@ -716,7 +716,7 @@ func candidateReason(c routeCandidate, h candHealth, rec *probeRecord, now time.
 
 func failClassName(h candHealth) string {
 	// Extension-set class wins; the status-derived name is only a fallback
-	// for health synthesized from probe records (which carry no class).
+	// for health synthesized from health records (which carry no class).
 	if h.LastClass != failTerminal {
 		return h.LastClass.String()
 	}
@@ -858,7 +858,7 @@ func (g *gateway) attemptOnce(w http.ResponseWriter, r *http.Request, pk bodyPee
 			_, _ = w.Write(snippet)
 			_ = copyBody(w, resp.Body)
 			resp.Body.Close()
-			g.router.recordEvent(routeEvent{Model: cand.Model, Provider: g.providerLabelName(u), Addr: u.addr, Status: resp.StatusCode, Error: probeErrText(string(snippet)), Action: "terminal"})
+			g.router.recordEvent(routeEvent{Model: cand.Model, Provider: g.providerLabelName(u), Addr: u.addr, Status: resp.StatusCode, Error: healthErrText(string(snippet)), Action: "terminal"})
 			return true, ""
 		}
 		resp.Body.Close()
@@ -977,39 +977,55 @@ func (g *gateway) markStatusWriter(w http.ResponseWriter, cand routeCandidate) {
 }
 
 func (g *gateway) recordAttemptSuccess(cand routeCandidate, latency time.Duration, status int, total time.Duration) {
-	if g.router != nil {
-		ms := latency.Milliseconds()
-		if ms < 1 {
-			ms = 1
-		}
-		g.router.observeSuccess(cand.Up.addr, cand.Model, ms)
+	ms := latency.Milliseconds()
+	if ms < 1 {
+		ms = 1
 	}
-	g.noteRequestOutcome(cand.Model, cand.Up.addr, status, total.Milliseconds(), "")
+	g.noteRequestOutcome(cand.Model, cand.Up.addr, status, ms, "")
 }
 
 func (g *gateway) recordAttemptFailure(cand routeCandidate, status int, detail string, retryAfter time.Duration, cls failClass, latency time.Duration, last bool, kind string) {
-	_ = latency
 	action := "failover"
 	if last {
 		action = "exhausted"
 	}
 	display := g.providerLabelName(cand.Up)
 	if g.router != nil {
-		g.router.observeFailure(cand.Up.addr, cand.Model, status, detail, cls, retryAfter)
-		g.router.recordEvent(routeEvent{Model: cand.Model, Provider: display, Addr: cand.Up.addr, Status: status, Error: probeErrText(detail), Action: action})
+		g.router.recordEvent(routeEvent{Model: cand.Model, Provider: display, Addr: cand.Up.addr, Status: status, Error: healthErrText(detail), Action: action})
 	}
-	log.Printf("route %s: %s via %s failed (%s, %s), %s", kind, cand.Model, display, cls, probeErrText(detail), action)
-	// Persisted probe evidence (model-keyed, as before) so the dashboard and
-	// probe records see real-traffic failures too.
+	log.Printf("route %s: %s via %s failed (%s, %s), %s", kind, cand.Model, display, cls, healthErrText(detail), action)
+	// Persisted health evidence (model-keyed, as before) so the dashboard and
+	// health records see real-traffic failures too.
 	if recordableFailure(status, detail) {
-		g.noteRequestFailure(cand.Model, cand.Up.addr, status, detail)
+		g.noteRequestFailure(cand.Model, cand.Up.addr, status, detail, latency, retryAfter)
 	}
 }
 
-// noteRequestFailure records a real request failure as probe evidence for
+// noteRequestFailure records a real request failure as health evidence for
 // the serving provider, so the next request can sink that candidate.
-func (g *gateway) noteRequestFailure(id, addr string, status int, detail string) {
-	g.setFailureProbe(id, addr, status, detail, "request: ")
+func (g *gateway) noteRequestFailure(id, addr string, status int, detail string, latency time.Duration, retryAfter time.Duration) {
+	if id == "" || !recordableFailure(status, detail) {
+		return
+	}
+	ms := latency.Milliseconds()
+	if ms < 1 {
+		ms = 1
+	}
+	if g.router != nil && addr != "" {
+		g.router.observeFailure(addr, id, status, detail, classifyFailure(status, detail, retryAfter), retryAfter)
+	}
+	if g.store == nil {
+		return
+	}
+	rec := healthRecord{At: time.Now().UTC().Round(time.Second), OK: false, MS: ms, Status: status, Addr: addr}
+	rec.Error = healthErrText(detail)
+	if status > 0 && !strings.HasPrefix(rec.Error, "HTTP ") {
+		rec.Error = fmt.Sprintf("HTTP %d: %s", status, rec.Error)
+	}
+	if strings.TrimSpace(rec.Error) == "" {
+		rec.Error = fmt.Sprintf("request: HTTP %d", status)
+	}
+	g.store.setHealth(id, rec)
 }
 
 // readUntilMeaningful buffers stream bytes until a content-bearing chunk
@@ -1240,7 +1256,7 @@ func (g *gateway) policyOut() map[string]any {
 	}
 }
 
-func candidateState(h candHealth, rec *probeRecord, now time.Time) string {
+func candidateState(h candHealth, rec *healthRecord, now time.Time) string {
 	switch {
 	case h.cooled(now):
 		return "cooldown"
@@ -1264,7 +1280,7 @@ func (g *gateway) providerLabelName(u *upstream) string {
 	return u.name
 }
 
-func (g *gateway) candidateOut(c routeCandidate, h candHealth, rec *probeRecord, now time.Time, providerName string) map[string]any {
+func (g *gateway) candidateOut(c routeCandidate, h candHealth, rec *healthRecord, now time.Time, providerName string) map[string]any {
 	out := map[string]any{
 		"model": c.Model, "provider": providerName, "addr": c.Up.addr,
 		"tier": c.Tier, "provider_idx": c.ProviderIdx, "score": c.Score,
@@ -1285,14 +1301,14 @@ func (g *gateway) candidateOut(c routeCandidate, h candHealth, rec *probeRecord,
 		out["last_at"] = h.LastAt
 	}
 	if rec != nil {
-		out["probe"] = rec
+		out["health"] = rec
 	}
 	return out
 }
 
 func (g *gateway) candidateRows(cands []routeCandidate) []map[string]any {
 	now := time.Now()
-	probes := g.probeMap()
+	health := g.healthMap()
 	var learned map[string]candHealth
 	if g.router != nil {
 		learned = g.router.snapshot()
@@ -1303,7 +1319,7 @@ func (g *gateway) candidateRows(cands []routeCandidate) []map[string]any {
 	}
 	out := make([]map[string]any, 0, len(cands))
 	for _, c := range cands {
-		h, rec := healthFrom(learned, c.Up.addr, c.Model, probes)
+		h, rec := healthFrom(learned, c.Up.addr, c.Model, health)
 		if c.Reason == "" {
 			c.Reason = candidateReason(c, h, rec, now)
 		}
@@ -1337,7 +1353,7 @@ func (g *gateway) dashRoutingGet(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	g.sortCandidates(all, g.probeMap(), snap)
+	g.sortCandidates(all, g.healthMap(), snap)
 
 	dups := []map[string]any{}
 	for _, id := range snapIDs(snap) {
@@ -1345,7 +1361,7 @@ func (g *gateway) dashRoutingGet(w http.ResponseWriter, r *http.Request) {
 		if len(cands) < 2 {
 			continue
 		}
-		g.sortCandidates(cands, g.probeMap(), snap)
+		g.sortCandidates(cands, g.healthMap(), snap)
 		dups = append(dups, map[string]any{"model": id, "providers": g.candidateRows(cands)})
 	}
 

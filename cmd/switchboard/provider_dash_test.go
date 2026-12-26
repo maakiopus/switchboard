@@ -428,7 +428,7 @@ func TestProvidersPutDashboardPorts(t *testing.T) {
 		return dashReq(g, http.MethodPut, "/dash/api/providers", body, cookies, fp)
 	}
 
-	// Valid: override probes as an HTML dashboard on the provider host.
+	// Valid: override health as an HTML dashboard on the provider host.
 	rec := put(`{"order":["127.0.0.1:18900"],"dashboard_ports":{"127.0.0.1:18900":` + itoa(htmlPort) + `}}`)
 	if rec.Code != 200 {
 		t.Fatalf("put valid: %d %s", rec.Code, rec.Body.String())

@@ -1,6 +1,6 @@
 package main
 
-// Functional model probes.
+// Functional model health.
 //
 // A catalog entry can look healthy while the model behind it is broken: the
 // upstream keeps listing it, authentication still passes, and the failure only
@@ -8,7 +8,7 @@ package main
 // ("hi", a handful of tokens) straight to the provider that serves the model
 // and records what came back.
 //
-// Results are persisted per model id (state.json `probes`) so the dashboard can
+// Results are persisted per model id (state.json `health`) so the dashboard can
 // show "ok 1.2s, 4m ago" or the provider's error without re-spending requests.
 // A failing check hides the model with reason "auto"; two consecutive successes
 // bring it back. A manual hide stays put: the operator's call outranks the sweep.
@@ -27,14 +27,14 @@ import (
 	"time"
 )
 
-// probePrompt is deliberately trivial: the point is reachability, not quality.
-const probePrompt = "hi"
+// healthPrompt is deliberately trivial: the point is reachability, not quality.
+const healthPrompt = "hi"
 
-// probeConcurrency caps simultaneous checks: providers are local and small.
-const probeConcurrency = 4
+// healthConcurrency caps simultaneous checks: providers are local and small.
+const healthConcurrency = 4
 
-// prober runs functional checks and exposes progress to the dashboard.
-type prober struct {
+// healthChecker runs functional checks and exposes progress to the dashboard.
+type healthChecker struct {
 	g     *gateway
 	mu    sync.Mutex
 	run   bool
@@ -50,10 +50,10 @@ type prober struct {
 	respectOptOut bool
 }
 
-func newProber(g *gateway) *prober { return &prober{g: g} }
+func newHealthChecker(g *gateway) *healthChecker { return &healthChecker{g: g} }
 
-// busy reports whether a probe sweep is already running, plus progress.
-func (p *prober) busy() (running bool, done, total int, started, last time.Time) {
+// busy reports whether a health sweep is already running, plus progress.
+func (p *healthChecker) busy() (running bool, done, total int, started, last time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.run, p.done, p.total, p.began, p.last
@@ -61,27 +61,27 @@ func (p *prober) busy() (running bool, done, total int, started, last time.Time)
 
 // start launches checks for the given model ids in the background and reports
 // false when a sweep is already in flight.
-func (p *prober) start(ids []string) bool {
+func (p *healthChecker) start(ids []string) bool {
 	return p.startSweep(ids, "")
 }
 
-// startScheduled is the scheduler's sweep: unlike a manual one it honours each
+// startScheduledHealth is the scheduler's sweep: unlike a manual one it honours each
 // provider's scheduled-checks opt-out.
-func (p *prober) startScheduled(ids []string) bool {
+func (p *healthChecker) startScheduledHealth(ids []string) bool {
 	return p.startSweepMode(ids, "", true)
 }
 
-// startProvider is start pinned to one provider (manual per-provider check):
-// every id is probed against that provider only, never its siblings.
-func (p *prober) startProvider(addr string, ids []string) bool {
+// startProviderHealth is start pinned to one provider (manual per-provider check):
+// every id is healthd against that provider only, never its siblings.
+func (p *healthChecker) startProviderHealth(addr string, ids []string) bool {
 	return p.startSweep(ids, addr)
 }
 
-func (p *prober) startSweep(ids []string, providerAddr string) bool {
+func (p *healthChecker) startSweep(ids []string, providerAddr string) bool {
 	return p.startSweepMode(ids, providerAddr, false)
 }
 
-func (p *prober) startSweepMode(ids []string, providerAddr string, respectOptOut bool) bool {
+func (p *healthChecker) startSweepMode(ids []string, providerAddr string, respectOptOut bool) bool {
 	p.mu.Lock()
 	if p.run {
 		p.mu.Unlock()
@@ -100,8 +100,8 @@ func (p *prober) startSweepMode(ids []string, providerAddr string, respectOptOut
 	return true
 }
 
-// sweep probes ids with bounded concurrency and stores each result.
-func (p *prober) sweep(ids []string) {
+// sweep health ids with bounded concurrency and stores each result.
+func (p *healthChecker) sweep(ids []string) {
 	// A pinned (per-provider) sweep must not auto-hide or restore models:
 	// its results describe one provider's copy only, never the model's
 	// global state. Captured here (before goroutines launch) to keep the
@@ -117,24 +117,24 @@ func (p *prober) sweep(ids []string) {
 		p.last = time.Now()
 		done, total := p.done, p.total
 		p.mu.Unlock()
-		log.Printf("probe: sweep finished, %d/%d models checked", done, total)
+		log.Printf("health: sweep finished, %d/%d models checked", done, total)
 		if p.g.feed != nil {
-			p.g.feed.publish(probeEvent{Kind: "sweep-end", Done: done, Total: total, At: time.Now().UTC()})
+			p.g.feed.publish(healthEvent{Kind: "sweep-end", Done: done, Total: total, At: time.Now().UTC()})
 		}
 		if !pinned {
 			p.g.restorePassingModels()
 		}
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), p.g.modelProbeTimeout()*time.Duration(len(ids)+1))
+	ctx, cancel := context.WithTimeout(context.Background(), p.g.modelHealthTimeout()*time.Duration(len(ids)+1))
 	defer cancel()
 
 	if p.g.feed != nil {
-		p.g.feed.publish(probeEvent{Kind: "sweep-start", Total: len(ids), At: time.Now().UTC()})
+		p.g.feed.publish(healthEvent{Kind: "sweep-start", Total: len(ids), At: time.Now().UTC()})
 	}
 
-	recs := make([]probeRecord, len(ids))
-	sem := make(chan struct{}, probeConcurrency)
+	recs := make([]healthRecord, len(ids))
+	sem := make(chan struct{}, healthConcurrency)
 	var wg sync.WaitGroup
 	for i, id := range ids {
 		wg.Add(1)
@@ -142,11 +142,11 @@ func (p *prober) sweep(ids []string) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			var rec probeRecord
+			var rec healthRecord
 			if pinned {
-				rec = p.g.probeModelAt(ctx, id, p.g.upstreamByAddr(pinAddr))
+				rec = p.g.checkModelAt(ctx, id, p.g.upstreamByAddr(pinAddr))
 			} else {
-				rec = p.g.probeAnyProvider(ctx, id, respectOptOut)
+				rec = p.g.checkAnyProvider(ctx, id, respectOptOut)
 			}
 			recs[i] = rec
 			if rec.Skipped {
@@ -157,24 +157,24 @@ func (p *prober) sweep(ids []string) {
 				p.mu.Unlock()
 				return
 			}
-			// The probe ledger is keyed by model id, so a pinned
+			// The health ledger is keyed by model id, so a pinned
 			// per-provider check must not overwrite a sibling provider's
 			// record (see the pinned contract above).
-			if p.g.store != nil && (!pinned || probeRecordOwns(p.g.store, id, rec.Addr)) {
-				p.g.store.setProbe(id, rec)
+			if p.g.store != nil && (!pinned || healthRecordOwns(p.g.store, id, rec.Addr)) {
+				p.g.store.setHealth(id, rec)
 			}
-			p.g.noteProbeOutcome(id, rec)
+			p.g.noteHealthOutcome(id, rec)
 			p.mu.Lock()
 			p.done++
 			done := p.done
 			p.mu.Unlock()
 			if !rec.OK {
-				log.Printf("probe: %s failed: %s", id, rec.Error)
+				log.Printf("health: %s failed: %s", id, rec.Error)
 			}
 			if p.g.feed != nil {
 				ok := rec.OK
-				p.g.feed.publish(probeEvent{
-					Kind: "probe", Model: id, OK: &ok, MS: rec.MS, Status: rec.Status,
+				p.g.feed.publish(healthEvent{
+					Kind: "health", Model: id, OK: &ok, MS: rec.MS, Status: rec.Status,
 					Error: rec.Error, Done: done, Total: len(ids), At: time.Now().UTC(),
 				})
 			}
@@ -210,7 +210,7 @@ func (g *gateway) autoHideFailed(ids []string) {
 		}
 		// A quota/limit answer says the provider account is out of allowance,
 		// not that the model is broken. Retry it, never hide the catalog for it.
-		if rec, ok := g.store.probes()[id]; ok && probeQuota(rec) {
+		if rec, ok := g.store.health()[id]; ok && healthQuota(rec) {
 			continue
 		}
 		hide = append(hide, id)
@@ -221,20 +221,20 @@ func (g *gateway) autoHideFailed(ids []string) {
 	g.store.setModelHiddenAuto(hide, true, true)
 	list := auditList(hide)
 	g.audit("models", "hid %d model(s) after a failed check (auto): %s", len(hide), list)
-	log.Printf("probe: auto-hid %d model(s) after failed checks: %s", len(hide), list)
+	log.Printf("health: auto-hid %d model(s) after failed checks: %s", len(hide), list)
 	g.reindex()
 }
 
-// probeModel sends one minimal completion for id via its catalog winner and
+// checkModel sends one minimal completion for id via its catalog winner and
 // reports the outcome.
-func (g *gateway) probeModel(ctx context.Context, id string) probeRecord {
-	return g.probeModelAt(ctx, id, g.probeTarget(id))
+func (g *gateway) checkModel(ctx context.Context, id string) healthRecord {
+	return g.checkModelAt(ctx, id, g.healthTarget(id))
 }
 
-// probeProviders lists every provider that could answer id: served providers
+// healthProviders lists every provider that could answer id: served providers
 // in merge order, falling back to any catalog provider listing it (a hidden
-// provider's copy is still probeable for restore checks).
-func (g *gateway) probeProviders(id string) []*upstream {
+// provider's copy is still healthable for restore checks).
+func (g *gateway) healthProviders(id string) []*upstream {
 	snap := g.snap.Load()
 	if snap == nil {
 		return nil
@@ -267,25 +267,25 @@ func (g *gateway) upstreamByAddr(addr string) *upstream {
 	return nil
 }
 
-// probeAnyProvider probes id failover-style: each serving provider in merge
+// checkAnyProvider health id failover-style: each serving provider in merge
 // order until one answers. skipOptedOut drops providers that turned scheduled
 // checks off (a scheduled sweep); manual sweeps pass false. The record carries
 // the answering provider's addr (or the first tried provider's failure when all
 // fail), so a sibling provider's dead copy can never poison this provider's
 // health or hide the model while any copy still answers.
-func (g *gateway) probeAnyProvider(ctx context.Context, id string, skipOptedOut bool) probeRecord {
-	ups := g.probeProviders(id)
+func (g *gateway) checkAnyProvider(ctx context.Context, id string, skipOptedOut bool) healthRecord {
+	ups := g.healthProviders(id)
 	if len(ups) == 0 {
-		return probeRecord{At: time.Now().UTC(), Error: "model not served by any provider"}
+		return healthRecord{At: time.Now().UTC(), Error: "model not served by any provider"}
 	}
-	var first probeRecord
+	var first healthRecord
 	tried := 0
 	for _, u := range ups {
-		if skipOptedOut && g.store != nil && g.store.probeDisabled(u.addr) {
+		if skipOptedOut && g.store != nil && g.store.healthDisabled(u.addr) {
 			continue
 		}
 		tried++
-		rec := g.probeModelAt(ctx, id, u)
+		rec := g.checkModelAt(ctx, id, u)
 		if rec.OK {
 			return rec
 		}
@@ -294,24 +294,24 @@ func (g *gateway) probeAnyProvider(ctx context.Context, id string, skipOptedOut 
 		}
 	}
 	if tried == 0 {
-		return probeRecord{At: time.Now().UTC(), Error: "every provider opted out of checks", Skipped: true}
+		return healthRecord{At: time.Now().UTC(), Error: "every provider opted out of checks", Skipped: true}
 	}
 	return first
 }
 
-// probeRecordOwns reports whether the persisted probe for id is absent, legacy
+// healthRecordOwns reports whether the persisted health for id is absent, legacy
 // (no provider tag), or already this provider's copy - i.e. whether writing a
 // new record would not clobber a sibling provider's.
-func probeRecordOwns(st *store, id, addr string) bool {
-	rec, ok := st.probes()[id]
+func healthRecordOwns(st *store, id, addr string) bool {
+	rec, ok := st.health()[id]
 	return !ok || rec.Addr == "" || rec.Addr == addr
 }
 
-// noteProbeOutcome feeds a probe result into learned routing health for the
-// provider that produced it, so probe and live evidence stay one memory:
+// noteHealthOutcome feeds a health result into learned routing health for the
+// provider that produced it, so health and live evidence stay one memory:
 // a passing check clears that candidate's cooldown/streak, a recordable
 // failure cools it with the shared classifier.
-func (g *gateway) noteProbeOutcome(id string, rec probeRecord) {
+func (g *gateway) noteHealthOutcome(id string, rec healthRecord) {
 	if g.router == nil || rec.Addr == "" {
 		return
 	}
@@ -324,41 +324,41 @@ func (g *gateway) noteProbeOutcome(id string, rec probeRecord) {
 	}
 }
 
-// probeModelAt sends one minimal completion for id to one provider.
-func (g *gateway) probeModelAt(ctx context.Context, id string, u *upstream) probeRecord {
+// checkModelAt sends one minimal completion for id to one provider.
+func (g *gateway) checkModelAt(ctx context.Context, id string, u *upstream) healthRecord {
 	if u == nil {
-		return probeRecord{At: time.Now().UTC(), Error: "model not served by any provider"}
+		return healthRecord{At: time.Now().UTC(), Error: "model not served by any provider"}
 	}
 	payload, err := json.Marshal(map[string]any{
 		"model":      id,
-		"messages":   []map[string]string{{"role": "user", "content": probePrompt}},
+		"messages":   []map[string]string{{"role": "user", "content": healthPrompt}},
 		"max_tokens": 16,
 		"stream":     false,
 	})
 	if err != nil {
-		return probeRecord{At: time.Now().UTC(), Error: err.Error()}
+		return healthRecord{At: time.Now().UTC(), Error: err.Error()}
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, g.modelProbeTimeout())
+	reqCtx, cancel := context.WithTimeout(ctx, g.modelHealthTimeout())
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, u.url.String()+"/v1/chat/completions", bytes.NewReader(payload))
 	if err != nil {
-		return probeRecord{At: time.Now().UTC(), Error: err.Error()}
+		return healthRecord{At: time.Now().UTC(), Error: err.Error()}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if u.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+u.apiKey)
 	}
 	start := time.Now()
-	// The per-request context carries the probe budget; a shared client with a
+	// The per-request context carries the health budget; a shared client with a
 	// shorter Timeout would fail healthy cold models.
 	client := g.fetch
-	if client == nil || client.Timeout > 0 && client.Timeout < g.modelProbeTimeout() {
-		client = probeClient
+	if client == nil || client.Timeout > 0 && client.Timeout < g.modelHealthTimeout() {
+		client = healthClient
 	}
 	resp, err := client.Do(req)
-	rec := probeRecord{At: time.Now().UTC().Round(time.Second), Addr: u.addr}
+	rec := healthRecord{At: time.Now().UTC().Round(time.Second), Addr: u.addr}
 	if err != nil {
-		rec.Error = probeErrText(err.Error())
+		rec.Error = healthErrText(err.Error())
 		return rec
 	}
 	defer resp.Body.Close()
@@ -368,7 +368,7 @@ func (g *gateway) probeModelAt(ctx context.Context, id string, u *upstream) prob
 
 	switch {
 	case resp.StatusCode < 200 || resp.StatusCode >= 300:
-		rec.Error = probeErrText(fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))))
+		rec.Error = healthErrText(fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))))
 	case !looksLikeCompletion(body):
 		rec.Error = "response was not a completion"
 	default:
@@ -377,29 +377,29 @@ func (g *gateway) probeModelAt(ctx context.Context, id string, u *upstream) prob
 	return rec
 }
 
-// modelProbeTimeout is the configured per-model check budget with a safe floor.
-func (g *gateway) modelProbeTimeout() time.Duration {
-	if g.cfg.modelProbeTimeout > 0 {
-		return g.cfg.modelProbeTimeout
+// modelHealthTimeout is the configured per-model check budget with a safe floor.
+func (g *gateway) modelHealthTimeout() time.Duration {
+	if g.cfg.modelHealthTimeout > 0 {
+		return g.cfg.modelHealthTimeout
 	}
 	return 45 * time.Second
 }
 
-// restorePassingModels brings back models hidden only because a probe failed.
+// restorePassingModels brings back models hidden only because a health failed.
 // Two consecutive successes are required; a manual hide is never touched.
 func (g *gateway) restorePassingModels() {
 	if g.store == nil {
 		return
 	}
-	probes := g.store.probes()
+	health := g.store.health()
 	var back []string
-	for id, rec := range probes {
+	for id, rec := range health {
 		if !g.store.autoHidden(id) {
 			continue
 		}
 		// Two passing checks is the rule for a real failure. A quota answer is
 		// not a failure at all, so it restores on the next sweep.
-		if rec.OK && rec.Streak >= 2 || probeQuota(rec) {
+		if rec.OK && rec.Streak >= 2 || healthQuota(rec) {
 			back = append(back, id)
 		}
 	}
@@ -412,10 +412,10 @@ func (g *gateway) restorePassingModels() {
 	g.reindex()
 }
 
-// probeQuota reports a provider-account limit rather than a broken model: the
+// healthQuota reports a provider-account limit rather than a broken model: the
 // request was rejected because the allowance ran out, the model never answered
 // badly. Those are retried aggressively and never auto-hidden.
-func probeQuota(rec probeRecord) bool {
+func healthQuota(rec healthRecord) bool {
 	switch rec.Status {
 	case 402, 429:
 		return true
@@ -442,13 +442,13 @@ func auditList(ids []string) string {
 	return list
 }
 
-// probeClient has no global timeout: probeModel bounds each check with its own
+// healthClient has no global timeout: checkModel bounds each check with its own
 // context so a slow-but-healthy model is not recorded as failed.
-var probeClient = &http.Client{}
+var healthClient = &http.Client{}
 
-// probeTarget picks the provider that answers this model id, falling back to
-// any provider that lists it (a hidden model is still probeable).
-func (g *gateway) probeTarget(id string) *upstream {
+// healthTarget picks the provider that answers this model id, falling back to
+// any provider that lists it (a hidden model is still healthable).
+func (g *gateway) healthTarget(id string) *upstream {
 	snap := g.snap.Load()
 	if u := snap.models[id]; u != nil {
 		return u
@@ -480,10 +480,10 @@ func looksLikeCompletion(body []byte) bool {
 	return hasChoices || hasOutput
 }
 
-// probeErrText keeps provider errors readable in the ledger cell and tooltip:
+// healthErrText keeps provider errors readable in the ledger cell and tooltip:
 // gateways usually answer `{"error":{"message":"..."}}`, so the message is
 // lifted out instead of showing raw JSON.
-func probeErrText(s string) string {
+func healthErrText(s string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
 	if i := strings.Index(s, ": "); strings.HasPrefix(s, "HTTP ") && i > 0 {
 		if msg := jsonErrMessage(s[i+2:]); msg != "" {
@@ -513,16 +513,16 @@ func jsonErrMessage(body string) string {
 	return doc.Message
 }
 
-// probeAllIDs lists served models in catalog order for a sweep.
-// probeAllIDs is the "check everything" list. It honours the same provider
+// healthAllIDs lists served models in catalog order for a sweep.
+// healthAllIDs is the "check everything" list. It honours the same provider
 // opt-out as the scheduler: a provider that disabled scheduled checks (an
 // account-gated upstream, for example) must not be hit by a bulk sweep either.
 // An explicit model list still overrides this — that is a deliberate action.
-func (g *gateway) probeAllIDs() []string {
+func (g *gateway) healthAllIDs() []string {
 	snap := g.snap.Load()
 	out := make([]string, 0, len(snap.list))
 	for _, id := range snap.list {
-		if g.probeSkipped(id) {
+		if g.healthSkipped(id) {
 			continue
 		}
 		out = append(out, id)
@@ -531,11 +531,11 @@ func (g *gateway) probeAllIDs() []string {
 	return out
 }
 
-// providerProbeIDs lists one provider's models for a manual provider check.
+// providerHealthIDs lists one provider's models for a manual provider check.
 // It intentionally bypasses the scheduled-checks opt-out (that is the point
 // of the override button) but still skips manually hidden models; auto-hidden
 // models stay in, since a passing check is how they earn a restore.
-func (g *gateway) providerProbeIDs(addr string) []string {
+func (g *gateway) providerHealthIDs(addr string) []string {
 	snap := g.snap.Load()
 	if snap == nil {
 		return nil
@@ -556,16 +556,16 @@ func (g *gateway) providerProbeIDs(addr string) []string {
 	return out
 }
 
-// probeScheduledIDs lists what a scheduled sweep may check: served models plus
+// healthScheduledIDs lists what a scheduled sweep may check: served models plus
 // auto-hidden ones, which must keep passing to earn a restore. Manual hides are
 // left alone, and a model whose serving provider opted out of scheduled checks
-// is skipped — the operator can still probe it by hand.
-func (g *gateway) probeScheduledIDs() []string {
+// is skipped — the operator can still health it by hand.
+func (g *gateway) healthScheduledIDs() []string {
 	snap := g.snap.Load()
 	seen := make(map[string]bool, len(snap.list))
 	out := make([]string, 0, len(snap.list))
 	for _, id := range snap.list {
-		if g.probeSkipped(id) {
+		if g.healthSkipped(id) {
 			continue
 		}
 		seen[id] = true
@@ -574,7 +574,7 @@ func (g *gateway) probeScheduledIDs() []string {
 	if g.store != nil {
 		for _, u := range snap.all {
 			for _, id := range u.models {
-				if seen[id] || !g.store.autoHidden(id) || g.probeSkipped(id) {
+				if seen[id] || !g.store.autoHidden(id) || g.healthSkipped(id) {
 					continue
 				}
 				seen[id] = true
@@ -586,29 +586,29 @@ func (g *gateway) probeScheduledIDs() []string {
 	return out
 }
 
-// probeSkipped reports whether every provider serving this model opted out of
+// healthSkipped reports whether every provider serving this model opted out of
 // scheduled probing. One sibling with checks on keeps the model scheduled; the
-// walk itself skips the opted-out providers (probeAnyProvider).
-func (g *gateway) probeSkipped(id string) bool {
+// walk itself skips the opted-out providers (checkAnyProvider).
+func (g *gateway) healthSkipped(id string) bool {
 	if g.store == nil {
 		return false
 	}
-	ups := g.probeProviders(id)
+	ups := g.healthProviders(id)
 	if len(ups) == 0 {
 		return false
 	}
 	for _, u := range ups {
-		if !g.store.probeDisabled(u.addr) {
+		if !g.store.healthDisabled(u.addr) {
 			return false
 		}
 	}
 	return true
 }
 
-// probeDue reports whether a model is due for a check. A model never probed is
+// healthDue reports whether a model is due for a check. A model never healthd is
 // due at once; a failed or auto-hidden one uses the retry interval when that is
 // enabled. A zero interval means the model is not scheduled.
-func probeDue(rec probeRecord, have, autoHidden bool, now time.Time, interval, retry time.Duration) bool {
+func healthDue(rec healthRecord, have, autoHidden bool, now time.Time, interval, retry time.Duration) bool {
 	if !have || rec.At.IsZero() {
 		return true
 	}
@@ -622,52 +622,52 @@ func probeDue(rec probeRecord, have, autoHidden bool, now time.Time, interval, r
 	return now.Sub(rec.At) >= every
 }
 
-// dueProbeIDs selects the scheduled models whose last check is old enough.
-func (g *gateway) dueProbeIDs(interval, retry time.Duration, now time.Time) []string {
-	ids := g.probeScheduledIDs()
-	probes := map[string]probeRecord{}
+// dueHealthIDs selects the scheduled models whose last check is old enough.
+func (g *gateway) dueHealthIDs(interval, retry time.Duration, now time.Time) []string {
+	ids := g.healthScheduledIDs()
+	health := map[string]healthRecord{}
 	if g.store != nil {
-		probes = g.store.probes()
+		health = g.store.health()
 	}
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
-		rec, have := probes[id]
+		rec, have := health[id]
 		auto := g.store != nil && g.store.autoHidden(id)
-		if probeDue(rec, have, auto, now, interval, retry) {
+		if healthDue(rec, have, auto, now, interval, retry) {
 			out = append(out, id)
 		}
 	}
 	return out
 }
 
-// probeTick is how often the scheduler re-evaluates due times.
-const probeTick = time.Minute
+// healthTick is how often the scheduler re-evaluates due times.
+const healthTick = time.Minute
 
 // loop runs the adaptive schedule: a minute tick selects the models whose last
 // check is older than their interval. A zero model interval disables scheduled
 // checks; a zero retry interval leaves failed models on the normal cadence.
-func (p *prober) loop(interval, retry time.Duration) {
+func (p *healthChecker) loop(interval, retry time.Duration) {
 	if interval <= 0 {
-		log.Printf("probe: scheduled checks disabled (-model-probe-interval 0)")
+		log.Printf("health: scheduled checks disabled (-model-health-interval 0)")
 		return
 	}
 	if retry > 0 {
-		log.Printf("probe: checking served models every %s, failed or auto-hidden every %s", interval, retry)
+		log.Printf("health: checking served models every %s, failed or auto-hidden every %s", interval, retry)
 	} else {
-		log.Printf("probe: checking served models every %s (retries disabled)", interval)
+		log.Printf("health: checking served models every %s (retries disabled)", interval)
 	}
-	p.sweepDue(interval, retry)
-	t := time.NewTicker(probeTick)
+	p.sweepDueHealth(interval, retry)
+	t := time.NewTicker(healthTick)
 	defer t.Stop()
 	for range t.C {
-		p.sweepDue(interval, retry)
+		p.sweepDueHealth(interval, retry)
 	}
 }
 
-// sweepDue starts a sweep of the models that are due, if none is running.
-func (p *prober) sweepDue(interval, retry time.Duration) {
-	ids := p.g.dueProbeIDs(interval, retry, time.Now())
-	if len(ids) == 0 || !p.startScheduled(ids) {
+// sweepDueHealth starts a sweep of the models that are due, if none is running.
+func (p *healthChecker) sweepDueHealth(interval, retry time.Duration) {
+	ids := p.g.dueHealthIDs(interval, retry, time.Now())
+	if len(ids) == 0 || !p.startScheduledHealth(ids) {
 		return
 	}
 }

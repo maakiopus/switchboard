@@ -8,18 +8,18 @@ import (
 	"time"
 )
 
-func TestProbeFeedFanoutAndDetach(t *testing.T) {
-	feed := newProbeFeed()
+func TestHealthFeedFanoutAndDetach(t *testing.T) {
+	feed := newHealthFeed()
 	a, cancelA := feed.subscribe()
 	b, cancelB := feed.subscribe()
 	defer cancelB()
 
 	ok := true
-	feed.publish(probeEvent{Kind: "probe", Model: "m1", OK: &ok, Done: 1, Total: 2})
-	for name, ch := range map[string]<-chan probeEvent{"a": a, "b": b} {
+	feed.publish(healthEvent{Kind: "health", Model: "m1", OK: &ok, Done: 1, Total: 2})
+	for name, ch := range map[string]<-chan healthEvent{"a": a, "b": b} {
 		select {
 		case ev := <-ch:
-			if ev.Kind != "probe" || ev.Model != "m1" || ev.Total != 2 {
+			if ev.Kind != "health" || ev.Model != "m1" || ev.Total != 2 {
 				t.Fatalf("%s: unexpected event %+v", name, ev)
 			}
 		case <-time.After(time.Second):
@@ -37,14 +37,14 @@ func TestProbeFeedFanoutAndDetach(t *testing.T) {
 }
 
 // A subscriber that never reads must not block the sweep.
-func TestProbeFeedDropsForSlowSubscriber(t *testing.T) {
-	feed := newProbeFeed()
+func TestHealthFeedDropsForSlowSubscriber(t *testing.T) {
+	feed := newHealthFeed()
 	_, cancel := feed.subscribe()
 	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 500; i++ {
-			feed.publish(probeEvent{Kind: "probe", Model: "m", Done: i, Total: 500})
+			feed.publish(healthEvent{Kind: "health", Model: "m", Done: i, Total: 500})
 		}
 		close(done)
 	}()
@@ -55,24 +55,24 @@ func TestProbeFeedDropsForSlowSubscriber(t *testing.T) {
 	}
 }
 
-func TestWriteProbeEventFrames(t *testing.T) {
+func TestWriteHealthEventFrames(t *testing.T) {
 	rec := httptest.NewRecorder()
 	ok := false
-	if err := writeProbeEvent(rec, probeEvent{Kind: "probe", Model: "x/y", OK: &ok, Status: 429, Error: `bad "quota"`, Done: 3, Total: 9, At: time.Unix(0, 0).UTC()}); err != nil {
+	if err := writeHealthEvent(rec, healthEvent{Kind: "health", Model: "x/y", OK: &ok, Status: 429, Error: `bad "quota"`, Done: 3, Total: 9, At: time.Unix(0, 0).UTC()}); err != nil {
 		t.Fatal(err)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"event: probe\n", `"model":"x/y"`, `"ok":false`, `"status":429`, `"done":3`, `"total":9`} {
+	for _, want := range []string{"event: health\n", `"model":"x/y"`, `"ok":false`, `"status":429`, `"done":3`, `"total":9`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("frame missing %q:\n%s", want, body)
 		}
 	}
 }
 
-func TestProbeLiveRequiresAuth(t *testing.T) {
+func TestHealthLiveRequiresAuth(t *testing.T) {
 	g, _, _ := testGateway(t)
 	rec := httptest.NewRecorder()
-	g.handleDash(rec, httptest.NewRequest(http.MethodGet, "/dash/api/probes/live", nil))
+	g.handleDash(rec, httptest.NewRequest(http.MethodGet, "/dash/api/health/live", nil))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rec.Code)
 	}

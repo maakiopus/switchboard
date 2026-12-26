@@ -1,9 +1,9 @@
 package main
 
-// Live probe feed: the dashboard subscribes over SSE and watches a sweep as it
+// Live health feed: the dashboard subscribes over SSE and watches a sweep as it
 // happens. This is presentation only — results still land in the store through
-// setProbe, and the feed never blocks a sweep (slow clients lose events, not
-// probe throughput).
+// setHealth, and the feed never blocks a sweep (slow clients lose events, not
+// health throughput).
 
 import (
 	"encoding/json"
@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// probeEvent is one line of the live feed. Kind is "sweep-start", "probe",
+// healthEvent is one line of the live feed. Kind is "sweep-start", "health",
 // "sweep-end" or "hello" (sent once when a subscriber attaches).
-type probeEvent struct {
+type healthEvent struct {
 	Kind   string    `json:"kind"`
 	Model  string    `json:"model,omitempty"`
 	OK     *bool     `json:"ok,omitempty"`
@@ -27,19 +27,19 @@ type probeEvent struct {
 	At     time.Time `json:"at"`
 }
 
-// probeFeed fans sweep events out to dashboard subscribers.
-type probeFeed struct {
+// healthFeed fans sweep events out to dashboard subscribers.
+type healthFeed struct {
 	mu   sync.Mutex
-	subs map[chan probeEvent]struct{}
+	subs map[chan healthEvent]struct{}
 }
 
-func newProbeFeed() *probeFeed {
-	return &probeFeed{subs: map[chan probeEvent]struct{}{}}
+func newHealthFeed() *healthFeed {
+	return &healthFeed{subs: map[chan healthEvent]struct{}{}}
 }
 
 // subscribe returns a buffered channel and the function that detaches it.
-func (f *probeFeed) subscribe() (<-chan probeEvent, func()) {
-	ch := make(chan probeEvent, 64)
+func (f *healthFeed) subscribe() (<-chan healthEvent, func()) {
+	ch := make(chan healthEvent, 64)
 	f.mu.Lock()
 	f.subs[ch] = struct{}{}
 	f.mu.Unlock()
@@ -55,7 +55,7 @@ func (f *probeFeed) subscribe() (<-chan probeEvent, func()) {
 }
 
 // publish never blocks: a subscriber that cannot keep up skips this event.
-func (f *probeFeed) publish(ev probeEvent) {
+func (f *healthFeed) publish(ev healthEvent) {
 	if f == nil {
 		return
 	}
@@ -69,7 +69,7 @@ func (f *probeFeed) publish(ev probeEvent) {
 	}
 }
 
-func (f *probeFeed) subscribers() int {
+func (f *healthFeed) subscribers() int {
 	if f == nil {
 		return 0
 	}
@@ -78,8 +78,8 @@ func (f *probeFeed) subscribers() int {
 	return len(f.subs)
 }
 
-// writeProbeEvent emits one SSE frame.
-func writeProbeEvent(w http.ResponseWriter, ev probeEvent) error {
+// writeHealthEvent emits one SSE frame.
+func writeHealthEvent(w http.ResponseWriter, ev healthEvent) error {
 	data, err := json.Marshal(ev)
 	if err != nil {
 		return err
@@ -90,8 +90,8 @@ func writeProbeEvent(w http.ResponseWriter, ev probeEvent) error {
 	return nil
 }
 
-// dashProbeLive streams probe events to an authenticated dashboard page.
-func (g *gateway) dashProbeLive(w http.ResponseWriter, r *http.Request) {
+// dashHealthLive streams health events to an authenticated dashboard page.
+func (g *gateway) dashHealthLive(w http.ResponseWriter, r *http.Request) {
 	if g.feed == nil {
 		errJSON(w, http.StatusNotFound, "live feed unavailable")
 		return
@@ -115,11 +115,11 @@ func (g *gateway) dashProbeLive(w http.ResponseWriter, r *http.Request) {
 	if g.checker != nil {
 		running, done, total, _, _ = g.checker.busy()
 	}
-	hello := probeEvent{Kind: "hello", At: time.Now().UTC(), Done: done, Total: total}
+	hello := healthEvent{Kind: "hello", At: time.Now().UTC(), Done: done, Total: total}
 	if running {
 		hello.Kind = "sweep-start"
 	}
-	if err := writeProbeEvent(w, hello); err != nil {
+	if err := writeHealthEvent(w, hello); err != nil {
 		return
 	}
 	flusher.Flush()
@@ -135,7 +135,7 @@ func (g *gateway) dashProbeLive(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return
 			}
-			if err := writeProbeEvent(w, ev); err != nil {
+			if err := writeHealthEvent(w, ev); err != nil {
 				return
 			}
 			flusher.Flush()

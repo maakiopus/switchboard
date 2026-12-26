@@ -168,10 +168,10 @@ func TestExplicitSameIDFailover(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "served") {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
 	}
-	// The model-keyed probe ledger ends on the winning outcome (2 checks);
+	// The model-keyed health ledger ends on the winning outcome (2 checks);
 	// the per-provider failure lives in router health below.
-	if pr := g.store.probes()["m"]; !pr.OK || pr.Checks != 2 {
-		t.Fatalf("probe evidence = %+v", pr)
+	if pr := g.store.health()["m"]; !pr.OK || pr.Checks != 2 {
+		t.Fatalf("health evidence = %+v", pr)
 	}
 	health := g.router.snapshot()
 	if h := health[routeKey("127.0.0.1:1", "m")]; h.FailStreak != 1 || h.CooldownUntil.IsZero() {
@@ -393,17 +393,17 @@ func TestSortCandidatesPermutation(t *testing.T) {
 	for _, c := range cands {
 		byModel[c.Model] = c
 	}
-	// m3: proven fast; m1: proven slow; m2: probe-healthy; m4: unproven;
-	// m5: probe-failed; m6: router failure -> cooled.
+	// m3: proven fast; m1: proven slow; m2: health-healthy; m4: unproven;
+	// m5: health-failed; m6: router failure -> cooled.
 	for i := 0; i < 3; i++ {
 		g.router.observeSuccess(byModel["m1"].Up.addr, "m1", 5000)
 		g.router.observeSuccess(byModel["m3"].Up.addr, "m3", 100)
 	}
-	g.store.setProbe("m2", probeRecord{At: time.Now(), OK: true, MS: 9000, Checks: 1})
-	g.store.setProbe("m5", probeRecord{At: time.Now(), Status: 500, Error: "boom"})
+	g.store.setHealth("m2", healthRecord{At: time.Now(), OK: true, MS: 9000, Checks: 1})
+	g.store.setHealth("m5", healthRecord{At: time.Now(), Status: 500, Error: "boom"})
 	g.router.observeFailure(byModel["m6"].Up.addr, "m6", 429, "quota", failQuota, 0)
 
-	g.sortCandidates(cands, g.probeMap(), &snapshot{})
+	g.sortCandidates(cands, g.healthMap(), &snapshot{})
 
 	var order []string
 	for _, c := range cands {
@@ -424,7 +424,7 @@ func TestSortCandidatesPermutation(t *testing.T) {
 
 // Auto routes prefer smarter models first: within a tier, score decides
 // unless a candidate is cooled or recently failed. An unproven smart model
-// beats a probe-proven mediocre one; a failed probe sinks a smart model
+// beats a health-proven mediocre one; a failed health sinks a smart model
 // below both; cooldown sinks everything.
 func TestSortRouteEntriesSmartFirst(t *testing.T) {
 	g, _, _ := testGateway(t)
@@ -439,10 +439,10 @@ func TestSortRouteEntriesSmartFirst(t *testing.T) {
 	snap, _, _ := buildIndex(ups, map[string]providerPref{}, nil)
 	g.snap.Store(snap)
 
-	// mediocre-healthy: passing probe. failed-smart: failing probe.
+	// mediocre-healthy: passing health. failed-smart: failing health.
 	// smart-unproven: no evidence at all. cooled-smart: router quota failure.
-	g.store.setProbe("mediocre-healthy", probeRecord{At: time.Now(), OK: true, MS: 100, Checks: 3})
-	g.store.setProbe("failed-smart", probeRecord{At: time.Now(), Status: 500, Error: "boom"})
+	g.store.setHealth("mediocre-healthy", healthRecord{At: time.Now(), OK: true, MS: 100, Checks: 3})
+	g.store.setHealth("failed-smart", healthRecord{At: time.Now(), Status: 500, Error: "boom"})
 	g.router.observeFailure("127.0.0.1:19104", "cooled-smart", 429, "quota", failQuota, 0)
 
 	entries := []boardEntry{
@@ -481,23 +481,23 @@ func TestCandidateRowsShowProviderLabel(t *testing.T) {
 	}
 }
 
-// A probe record tagged with one provider must not sink (or bless) a
+// A health record tagged with one provider must not sink (or bless) a
 // sibling provider's candidate for the same model.
-func TestHealthFromTaggedProbeGate(t *testing.T) {
-	probes := map[string]probeRecord{
+func TestHealthFromTaggedHealthGate(t *testing.T) {
+	health := map[string]healthRecord{
 		"m": {OK: false, Status: 500, Error: "boom", Addr: "127.0.0.1:1"},
 	}
-	h, rec := healthFrom(map[string]candHealth{}, "127.0.0.1:2", "m", probes)
+	h, rec := healthFrom(map[string]candHealth{}, "127.0.0.1:2", "m", health)
 	if rec != nil || h.FailStreak != 0 {
 		t.Fatalf("sibling got tagged failure: rec=%+v h=%+v", rec, h)
 	}
-	h, rec = healthFrom(map[string]candHealth{}, "127.0.0.1:1", "m", probes)
+	h, rec = healthFrom(map[string]candHealth{}, "127.0.0.1:1", "m", health)
 	if rec == nil || h.FailStreak != 1 {
 		t.Fatalf("owner provider missed its record: rec=%+v h=%+v", rec, h)
 	}
 	// Legacy untagged records still apply everywhere.
-	probes["m"] = probeRecord{OK: false, Status: 500}
-	if h, rec := healthFrom(map[string]candHealth{}, "127.0.0.1:2", "m", probes); rec == nil || h.FailStreak != 1 {
+	health["m"] = healthRecord{OK: false, Status: 500}
+	if h, rec := healthFrom(map[string]candHealth{}, "127.0.0.1:2", "m", health); rec == nil || h.FailStreak != 1 {
 		t.Fatalf("legacy untagged record should apply: rec=%+v h=%+v", rec, h)
 	}
 }
@@ -515,7 +515,7 @@ func TestBestModelHealthSibling(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		g.router.observeSuccess(sibling.addr, "m", 100)
 	}
-	h, _, _ := bestModelHealth(g, snap, "m", g.router.snapshot(), g.probeMap(), time.Now())
+	h, _, _ := bestModelHealth(g, snap, "m", g.router.snapshot(), g.healthMap(), time.Now())
 	if h.cooled(time.Now()) || h.Successes == 0 {
 		t.Fatalf("best health = %+v, want sibling's healthy record", h)
 	}
@@ -523,7 +523,7 @@ func TestBestModelHealthSibling(t *testing.T) {
 
 // Probing fails over across providers: a dead winner copy must not fail the
 // check (or hide the model) when a sibling copy answers.
-func TestProbeAnyProviderFailover(t *testing.T) {
+func TestHealthAnyProviderFailover(t *testing.T) {
 	g, _, _ := testGateway(t)
 	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(500)
@@ -545,15 +545,15 @@ func TestProbeAnyProviderFailover(t *testing.T) {
 	snap, _, _ := buildIndex([]*upstream{uDead, uLive}, map[string]providerPref{}, nil)
 	g.snap.Store(snap)
 
-	rec := g.probeAnyProvider(context.Background(), "m", false)
+	rec := g.checkAnyProvider(context.Background(), "m", false)
 	if !rec.OK || rec.Addr != uLive.addr {
 		t.Fatalf("rec = %+v, want OK from live sibling %s", rec, uLive.addr)
 	}
-	// noteProbeOutcome feeds the answering provider's learned health.
-	g.noteProbeOutcome("m", rec)
+	// noteHealthOutcome feeds the answering provider's learned health.
+	g.noteHealthOutcome("m", rec)
 	h, _ := healthFrom(g.router.snapshot(), uLive.addr, "m", nil)
 	if h.Successes != 1 {
-		t.Fatalf("learned successes after probe = %d, want 1", h.Successes)
+		t.Fatalf("learned successes after health = %d, want 1", h.Successes)
 	}
 }
 
@@ -579,7 +579,7 @@ func TestPinnedSweepDoesNotAutoHide(t *testing.T) {
 	snap, _, _ := buildIndex([]*upstream{uDead, uLive}, map[string]providerPref{}, nil)
 	g.snap.Store(snap)
 
-	if !g.checker.startProvider(uDead.addr, []string{"m"}) {
+	if !g.checker.startProviderHealth(uDead.addr, []string{"m"}) {
 		t.Fatal("pinned sweep did not start")
 	}
 	deadline := time.Now().Add(10 * time.Second)
@@ -596,20 +596,20 @@ func TestPinnedSweepDoesNotAutoHide(t *testing.T) {
 	if reason := g.store.hideReason("m"); reason != "" {
 		t.Fatalf("pinned dead-copy failure hid the model (reason=%q), want served", reason)
 	}
-	rec := g.store.probes()["m"]
+	rec := g.store.health()["m"]
 	if rec.OK || rec.Addr != uDead.addr {
-		t.Fatalf("probe rec = %+v, want failed rec tagged %s", rec, uDead.addr)
+		t.Fatalf("health rec = %+v, want failed rec tagged %s", rec, uDead.addr)
 	}
 }
 
-// A 402 quota probe outcome cools the (provider, model) candidate in
+// A 402 quota health outcome cools the (provider, model) candidate in
 // learned health, even though quota never auto-hides.
-func TestNoteProbeOutcome402Cools(t *testing.T) {
+func TestNoteHealthOutcome402Cools(t *testing.T) {
 	g, _, _ := testGateway(t)
-	g.noteProbeOutcome("m", probeRecord{OK: false, Status: 402, Error: "HTTP 402: payment required", Addr: "127.0.0.1:19401"})
+	g.noteHealthOutcome("m", healthRecord{OK: false, Status: 402, Error: "HTTP 402: payment required", Addr: "127.0.0.1:19401"})
 	h, _ := healthFrom(g.router.snapshot(), "127.0.0.1:19401", "m", nil)
 	if !h.cooled(time.Now()) {
-		t.Fatalf("402 probe did not cool candidate: %+v", h)
+		t.Fatalf("402 health did not cool candidate: %+v", h)
 	}
 }
 

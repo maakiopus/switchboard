@@ -328,8 +328,8 @@ table.tbl.route-tbl th,table.tbl.route-tbl td{overflow:hidden}
 .route-score{width:104px; height:30px; padding:0 8px}
 .route-target{display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 @media (max-width:700px){.route-score{width:96px}}
-.probe-cell{display:inline-flex; align-items:baseline; gap:6px; white-space:nowrap}
-.probe-cell[data-tip]{cursor:help}
+.health-cell{display:inline-flex; align-items:baseline; gap:6px; white-space:nowrap}
+.health-cell[data-tip]{cursor:help}
 .tip{position:fixed; z-index:80; max-width:330px; white-space:normal; text-align:left;
   background:var(--fill); color:var(--fg); font-size:11px; line-height:1.4; letter-spacing:0;
   padding:7px 9px; border:1px solid var(--border-strong); border-radius:8px; box-shadow:var(--shadow-pop);
@@ -355,29 +355,29 @@ table.tbl.route-tbl th,table.tbl.route-tbl td{overflow:hidden}
 }
 .spine a:focus-visible, .modal-head button:focus-visible{outline:2px solid var(--ring); outline-offset:2px}
 
-/* live probe feed */
+/* live health feed */
 .pf{position:fixed; top:74px; right:18px; width:326px; max-width:calc(100vw - 24px); z-index:55;
   background:var(--surface); border:1px solid var(--border-strong); border-radius:10px; box-shadow:var(--shadow-pop);
   display:flex; flex-direction:column; max-height:min(52vh,460px)}
-.pf-head{display:flex; align-items:center; gap:8px; padding:7px 9px; border-bottom:1px solid var(--border);
+.hf-head{display:flex; align-items:center; gap:8px; padding:7px 9px; border-bottom:1px solid var(--border);
   font-family:var(--mono); font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--muted)}
-.pf-head b{color:var(--fg); font-weight:600; letter-spacing:.08em}
-.pf-dot{width:6px; height:6px; border-radius:50%; background:var(--subtle); flex:none}
-.pf-run .pf-dot{background:var(--green); animation:pfpulse 1.4s ease-in-out infinite}
+.hf-head b{color:var(--fg); font-weight:600; letter-spacing:.08em}
+.hf-dot{width:6px; height:6px; border-radius:50%; background:var(--subtle); flex:none}
+.hf-run .hf-dot{background:var(--green); animation:pfpulse 1.4s ease-in-out infinite}
 @keyframes pfpulse{0%,100%{opacity:1}50%{opacity:.25}}
-@media (prefers-reduced-motion:reduce){.pf-run .pf-dot{animation:none}}
-.pf-count{margin-left:auto; color:var(--text-2)}
-.pf-bar{height:3px; background:var(--fill); border-radius:2px; overflow:hidden}
-.pf-bar i{display:block; height:100%; width:0; background:var(--accent); transition:width .25s linear}
-.pf-list{list-style:none; margin:0; padding:0; overflow:auto; overscroll-behavior:contain}
-.pf-row{display:grid; grid-template-columns:16px 1fr auto; gap:8px; align-items:baseline;
+@media (prefers-reduced-motion:reduce){.hf-run .hf-dot{animation:none}}
+.hf-count{margin-left:auto; color:var(--text-2)}
+.hf-bar{height:3px; background:var(--fill); border-radius:2px; overflow:hidden}
+.hf-bar i{display:block; height:100%; width:0; background:var(--accent); transition:width .25s linear}
+.hf-list{list-style:none; margin:0; padding:0; overflow:auto; overscroll-behavior:contain}
+.hf-row{display:grid; grid-template-columns:16px 1fr auto; gap:8px; align-items:baseline;
   padding:5px 9px; border-top:1px solid var(--border); font-size:11.5px; cursor:pointer}
-.pf-row:first-child{border-top:0}
-.pf-row:hover{background:var(--fill)}
-.pf-row .m{font-family:var(--mono); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg)}
-.pf-row .t{font-family:var(--mono); font-size:10px; color:var(--muted); white-space:nowrap}
-.pf-row .e{grid-column:2 / -1; color:#f3a1a1; font-size:10.5px; line-height:1.35; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:-2px}
-.pf-empty{padding:10px 9px; color:var(--muted); font-size:11px}
+.hf-row:first-child{border-top:0}
+.hf-row:hover{background:var(--fill)}
+.hf-row .m{font-family:var(--mono); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg)}
+.hf-row .t{font-family:var(--mono); font-size:10px; color:var(--muted); white-space:nowrap}
+.hf-row .e{grid-column:2 / -1; color:#f3a1a1; font-size:10.5px; line-height:1.35; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:-2px}
+.hf-empty{padding:10px 9px; color:var(--muted); font-size:11px}
 @media (max-width:520px){.pf{top:auto; bottom:12px; right:12px; left:12px; width:auto; max-height:44vh}}
 
 /* auto routes: enabled table, paused strip, add composer */
@@ -514,16 +514,16 @@ table.tbl.route-tbl th,table.tbl.route-tbl td{overflow:hidden}
       <div id="view" class="view" aria-live="polite"></div>
     </div>
   </main>
-  <section id="probe-feed" class="pf" aria-label="Probe sweep activity" aria-live="polite" hidden>
-    <div class="pf-head">
-      <span class="pf-dot" aria-hidden="true"></span>
-      <b id="pf-title">Probe sweep</b>
-      <span class="pf-count" id="pf-count"></span>
-      <button type="button" class="close" id="pf-close" aria-label="Close probe activity"></button>
+  <section id="health-feed" class="pf" aria-label="Health sweep activity" aria-live="polite" hidden>
+    <div class="hf-head">
+      <span class="hf-dot" aria-hidden="true"></span>
+      <b id="hf-title">Health sweep</b>
+      <span class="hf-count" id="hf-count"></span>
+      <button type="button" class="close" id="hf-close" aria-label="Close health activity"></button>
     </div>
-    <div class="pf-bar" aria-hidden="true"><i id="pf-bar"></i></div>
-    <ol class="pf-list" id="pf-rows"></ol>
-    <div class="pf-empty" id="pf-empty">waiting for the next sweep…</div>
+    <div class="hf-bar" aria-hidden="true"><i id="hf-bar"></i></div>
+    <ol class="hf-list" id="hf-rows"></ol>
+    <div class="hf-empty" id="hf-empty">waiting for the next sweep…</div>
   </section>
 </div>
 
@@ -667,7 +667,7 @@ function spinner(){
 
 /* ———————————————————————————————————————————————— tooltip
    One fixed layer for every [data-tip] target. Delegated so re-rendered rows and
-   in-place probe updates do not need re-binding. */
+   in-place health updates do not need re-binding. */
 var tipState = { node: null, at: null };
 function initTips(){
   var tip = document.getElementById("tip");
@@ -849,61 +849,61 @@ function toast(message, kind){
   window.setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, 4200);
 }
 
-/* ———————————————————————————————————————————————— live probe feed */
-var pfState = { es:null, retry:null, ok:0, bad:0, done:0, total:0, running:false, hideTimer:null, hovered:false, dismissed:false, shownAt:0 };
-function pfHost(){ return $("#probe-feed"); }
-function pfShow(){
-  var h = pfHost();
-  if (h && h.hidden) pfState.shownAt = Date.now();
+/* ———————————————————————————————————————————————— live health feed */
+var hfState = { es:null, retry:null, ok:0, bad:0, done:0, total:0, running:false, hideTimer:null, hovered:false, dismissed:false, shownAt:0 };
+function hfHost(){ return $("#health-feed"); }
+function hfShow(){
+  var h = hfHost();
+  if (h && h.hidden) hfState.shownAt = Date.now();
   if (h) h.hidden = false;
 }
 // Browsers fire mouseenter when an element appears under a stationary
 // cursor; that is not the operator hovering, so entrances in the first
 // 500ms after the panel appears do not pause the hide timer.
-function pfHoverAllowed(){ return Date.now() - pfState.shownAt >= 500; }
-function pfHide(){ var h = pfHost(); if (h) h.hidden = true; pfState.hovered = false; pfClearHide(); }
-function pfClearHide(){ if (pfState.hideTimer) { clearTimeout(pfState.hideTimer); pfState.hideTimer = null; } }
+function hfHoverAllowed(){ return Date.now() - hfState.shownAt >= 500; }
+function hfHide(){ var h = hfHost(); if (h) h.hidden = true; hfState.hovered = false; hfClearHide(); }
+function hfClearHide(){ if (hfState.hideTimer) { clearTimeout(hfState.hideTimer); hfState.hideTimer = null; } }
 // Hide 9s after the sweep settles. Re-polls instead of giving up while a
 // sweep is (believed) running or the operator is hovering: a dropped
 // sweep-end must never strand the panel. Hover is tracked from real pointer
 // movement, not :hover — a panel that appears under a parked cursor has
 // never been entered and must still hide on schedule.
-function pfScheduleHide(delay){
-  pfClearHide();
-  pfState.hideTimer = setTimeout(function () {
-    pfState.hideTimer = null;
-    if (pfState.running) { pfScheduleHide(1500); return; }
-    if (pfState.hovered) { pfScheduleHide(1000); return; }
-    pfHide();
+function hfScheduleHide(delay){
+  hfClearHide();
+  hfState.hideTimer = setTimeout(function () {
+    hfState.hideTimer = null;
+    if (hfState.running) { hfScheduleHide(1500); return; }
+    if (hfState.hovered) { hfScheduleHide(1000); return; }
+    hfHide();
   }, typeof delay === "number" ? delay : 9000);
 }
-function pfProgress(done, total){
-  var bar = $("#pf-bar");
+function hfProgress(done, total){
+  var bar = $("#hf-bar");
   if (bar) bar.style.width = (total > 0 ? Math.min(100, Math.round(done * 100 / total)) : 0) + "%";
 }
-function pfCounts(){
-  var c = $("#pf-count");
-  var h = pfHost();
-  if (h) h.classList.toggle("pf-run", !!pfState.running);
+function hfCounts(){
+  var c = $("#hf-count");
+  var h = hfHost();
+  if (h) h.classList.toggle("hf-run", !!hfState.running);
   if (!c) return;
-  var tail = pfState.total > 0 ? " · " + pfState.done + "/" + pfState.total : "";
-  c.textContent = (pfState.running ? "live" : "last") + " · " + pfState.ok + " ok · " + pfState.bad + " failed" + tail;
+  var tail = hfState.total > 0 ? " · " + hfState.done + "/" + hfState.total : "";
+  c.textContent = (hfState.running ? "live" : "last") + " · " + hfState.ok + " ok · " + hfState.bad + " failed" + tail;
 }
-function pfClearRows(){
-  var list = $("#pf-rows");
+function hfClearRows(){
+  var list = $("#hf-rows");
   if (list) list.replaceChildren();
-  var empty = $("#pf-empty");
+  var empty = $("#hf-empty");
   if (empty) empty.hidden = false;
 }
-function pfPush(data){
-  var list = $("#pf-rows");
+function hfPush(data){
+  var list = $("#hf-rows");
   if (!list) return;
-  var empty = $("#pf-empty");
+  var empty = $("#hf-empty");
   if (empty) empty.hidden = true;
   var ok = data.ok === true, model = String(data.model || "model"), err = String(data.error || "");
   var title = ok ? "ok in " + (data.ms || 0) + "ms" : (err || "failed");
-  var row = el("li", {class:"pf-row" + (ok ? "" : " bad"), title:title + " — click to filter Models",
-    onclick:function () { pfFocusModel(model); }},
+  var row = el("li", {class:"hf-row" + (ok ? "" : " bad"), title:title + " — click to filter Models",
+    onclick:function () { hfFocusModel(model); }},
     el("span", {class:"mark " + (ok ? "ok" : "bad"), "aria-hidden":"true"}, el("span", {class:"box"})),
     el("span", {class:"m"}, model),
     el("span", {class:"t"}, ok ? ((data.ms || 0) + "ms") : (data.status ? "HTTP " + data.status : "failed"))
@@ -912,7 +912,7 @@ function pfPush(data){
   list.insertBefore(row, list.firstChild);
   while (list.children.length > 40) list.removeChild(list.lastChild);
 }
-function pfFocusModel(model){
+function hfFocusModel(model){
   location.hash = "#models";
   var tries = 0;
   (function wait() {
@@ -926,91 +926,91 @@ function pfFocusModel(model){
     if (++tries < 25) setTimeout(wait, 100);
   })();
 }
-function pfOnEvent(kind, data){
+function hfOnEvent(kind, data){
   if (kind === "hello") {
-    pfState.total = data.total || 0;
-    pfState.done = data.done || 0;
-    pfState.running = pfState.total > 0 && pfState.done < pfState.total;
-    pfProgress(pfState.done, pfState.total); pfCounts();
+    hfState.total = data.total || 0;
+    hfState.done = data.done || 0;
+    hfState.running = hfState.total > 0 && hfState.done < hfState.total;
+    hfProgress(hfState.done, hfState.total); hfCounts();
     // A reconnect resumes counters only: rows from a sweep that began before
     // this page loaded are not replayed. Never pop an empty panel on load;
-    // the first probe event (or sweep-start) brings it back with content.
-    var list = $("#pf-rows");
-    if (!list || !list.children.length || pfState.dismissed) { pfHide(); return; }
-    pfShow();
-    if (!pfState.running) pfScheduleHide();
+    // the first health event (or sweep-start) brings it back with content.
+    var list = $("#hf-rows");
+    if (!list || !list.children.length || hfState.dismissed) { hfHide(); return; }
+    hfShow();
+    if (!hfState.running) hfScheduleHide();
     return;
   }
   if (kind === "sweep-start") {
-    pfState.ok = 0; pfState.bad = 0; pfState.done = 0; pfState.total = data.total || 0; pfState.running = true;
-    pfState.dismissed = false;
-    pfClearRows(); pfShow(); pfClearHide();
-    var empty = $("#pf-empty"); if (empty) empty.textContent = "sweep running…";
-    if (state.route === "models") pollProbe();
-    var t = $("#pf-title"); if (t) t.textContent = "Probe sweep";
-    pfProgress(0, pfState.total); pfCounts();
+    hfState.ok = 0; hfState.bad = 0; hfState.done = 0; hfState.total = data.total || 0; hfState.running = true;
+    hfState.dismissed = false;
+    hfClearRows(); hfShow(); hfClearHide();
+    var empty = $("#hf-empty"); if (empty) empty.textContent = "sweep running…";
+    if (state.route === "models") pollHealth();
+    var t = $("#hf-title"); if (t) t.textContent = "Health sweep";
+    hfProgress(0, hfState.total); hfCounts();
     return;
   }
-  if (kind === "probe") {
-    pfState.running = true;
-    if (typeof data.done === "number") pfState.done = data.done;
-    if (typeof data.total === "number") pfState.total = data.total;
-    if (data.ok === true) pfState.ok++; else pfState.bad++;
-    // Self-heal a dropped sweep-end: the last probe itself settles the sweep.
-    if (pfState.total > 0 && pfState.done >= pfState.total) pfState.running = false;
-    if (!pfState.dismissed) pfShow();
-    pfPush(data); pfProgress(pfState.done, pfState.total); pfCounts();
-    if (!pfState.running) pfScheduleHide();
+  if (kind === "health") {
+    hfState.running = true;
+    if (typeof data.done === "number") hfState.done = data.done;
+    if (typeof data.total === "number") hfState.total = data.total;
+    if (data.ok === true) hfState.ok++; else hfState.bad++;
+    // Self-heal a dropped sweep-end: the last health itself settles the sweep.
+    if (hfState.total > 0 && hfState.done >= hfState.total) hfState.running = false;
+    if (!hfState.dismissed) hfShow();
+    hfPush(data); hfProgress(hfState.done, hfState.total); hfCounts();
+    if (!hfState.running) hfScheduleHide();
     return;
   }
   if (kind === "sweep-end") {
-    pfState.running = false;
-    if (typeof data.done === "number") pfState.done = data.done;
-    if (typeof data.total === "number") pfState.total = data.total;
-    var h = $("#pf-title"); if (h) h.textContent = "Sweep complete";
-    var empty = $("#pf-empty"); if (empty) empty.textContent = "waiting for the next sweep…";
-    pfProgress(pfState.done, pfState.total); pfCounts();
-    if (pfState.dismissed) { pfHide(); return; }
-    pfShow(); pfScheduleHide();
+    hfState.running = false;
+    if (typeof data.done === "number") hfState.done = data.done;
+    if (typeof data.total === "number") hfState.total = data.total;
+    var h = $("#hf-title"); if (h) h.textContent = "Sweep complete";
+    var empty = $("#hf-empty"); if (empty) empty.textContent = "waiting for the next sweep…";
+    hfProgress(hfState.done, hfState.total); hfCounts();
+    if (hfState.dismissed) { hfHide(); return; }
+    hfShow(); hfScheduleHide();
   }
 }
-function pfConnect(){
-  pfDisconnect();
+function hfConnect(){
+  hfDisconnect();
   if (!window.EventSource) return;
   var es;
-  try { es = new EventSource(MOUNT + "/api/probes/live"); } catch (err) { return; }
-  pfState.es = es;
-  ["hello","sweep-start","probe","sweep-end"].forEach(function (name) {
+  try { es = new EventSource(MOUNT + "/api/health/live"); } catch (err) { return; }
+  hfState.es = es;
+  ["hello","sweep-start","health","sweep-end"].forEach(function (name) {
     es.addEventListener(name, function (ev) {
       var data = {};
       try { data = JSON.parse(ev.data || "{}"); } catch (err) {}
-      pfOnEvent(name, data);
+      hfOnEvent(name, data);
     });
   });
   es.onerror = function () {
-    pfDisconnect();
-    pfState.retry = setTimeout(pfConnect, 20000);
+    hfDisconnect();
+    hfState.retry = setTimeout(hfConnect, 20000);
   };
 }
-function pfDisconnect(){
-  if (pfState.es) { try { pfState.es.close(); } catch (err) {} pfState.es = null; }
-  if (pfState.retry) { clearTimeout(pfState.retry); pfState.retry = null; }
+function hfDisconnect(){
+  if (hfState.es) { try { hfState.es.close(); } catch (err) {} hfState.es = null; }
+  if (hfState.retry) { clearTimeout(hfState.retry); hfState.retry = null; }
 }
-(function () { var x = $("#pf-close"); if (x && !x.firstChild) x.appendChild(svgIcon("close")); })();
+(function () { var x = $("#hf-close"); if (x && !x.firstChild) x.appendChild(svgIcon("close")); })();
 document.addEventListener("click", function (ev) {
-  var x = ev.target && ev.target.closest && ev.target.closest("#pf-close");
-  if (x) { pfState.dismissed = true; pfHide(); }
+  var x = ev.target && ev.target.closest && ev.target.closest("#hf-close");
+  if (x) { hfState.dismissed = true; hfHide(); }
 });
 document.addEventListener("mouseenter", function (ev) {
-  if (ev.target && ev.target.id === "probe-feed" && pfHoverAllowed()) { pfState.hovered = true; pfClearHide(); }
+  if (ev.target && ev.target.id === "health-feed" && hfHoverAllowed()) { hfState.hovered = true; hfClearHide(); }
 }, true);
 document.addEventListener("pointermove", function (ev) {
-  if (ev.target && ev.target.closest && ev.target.closest("#probe-feed")) pfState.hovered = true;
+  if (ev.target && ev.target.closest && ev.target.closest("#health-feed")) hfState.hovered = true;
 }, {capture:true, passive:true});
 document.addEventListener("mouseleave", function (ev) {
-  if (ev.target && ev.target.id === "probe-feed") {
-    pfState.hovered = false;
-    if (!pfState.running && !pfState.dismissed) pfScheduleHide();
+  if (ev.target && ev.target.id === "health-feed") {
+    hfState.hovered = false;
+    if (!hfState.running && !hfState.dismissed) hfScheduleHide();
   }
 }, true);
 
@@ -1145,7 +1145,7 @@ function paintSession(session){
   stampRead();
 }
 function enterApp(){
-  pfConnect();
+  hfConnect();
   api("/overview").then(function (d) {
     var ps = pageStatusFrom(d);
     setPageStatus(ps[0], ps[1]);
@@ -1161,7 +1161,7 @@ function enterApp(){
   renderRoute();
 }
 function authLost(message){
-  pfDisconnect();
+  hfDisconnect();
   state.session = null;
   closeModal();
   showLogin(message || "");
@@ -1347,7 +1347,7 @@ async function renderRoute(){
 
 function mountOverview(data){
   data = data || {};
-  var proxy = data.proxy || {}, rankings = data.rankings || {}, tokens = data.tokens || {}, discord = data.discord || {}, probes = data.probes || {};
+  var proxy = data.proxy || {}, rankings = data.rankings || {}, tokens = data.tokens || {}, discord = data.discord || {}, health = data.health || {};
   var upstreams = Array.isArray(proxy.upstreams) ? proxy.upstreams : [];
   var view = el("div", {class:"view"});
 
@@ -1405,7 +1405,7 @@ function mountOverview(data){
     el("div", null, el("dt", null, "Models matched"), el("dd", {class:"num"}, fmtNum(rankings.matched) + " / " + fmtNum(rankings.catalog) + " · " + matchedPct)),
     el("div", null, el("dt", null, "AA budget left"), el("dd", {class:"num"}, fmtNum(rankings.budget_left))),
     el("div", null, el("dt", null, "Model checks"), el("dd", {class:"num"},
-      fmtNum(probes.ok) + " ok / " + fmtNum(probes.failed) + " failed / " + fmtNum(probes.never) + " never")),
+      fmtNum(health.ok) + " ok / " + fmtNum(health.failed) + " failed / " + fmtNum(health.never) + " never")),
     el("div", null, el("dt", null, "API tokens"), el("dd", {class:"num"}, fmtNum(tokens.active) + " active / " + fmtNum(tokens.total))),
     el("div", null, el("dt", null, "Bot"), el("dd", null, discord.enabled ? ((discord.connected ? "connected" : "offline") + " · " + fmtString(discord.channel)) : "disabled"))
   ];
@@ -1442,16 +1442,16 @@ function originWord(p){
 }
 function mountProviders(providers){
   var draft = providers.map(function (p) { return Object.assign({}, p); });
-  var orderDirty = false, hiddenDirty = false, probeDirty = false;
+  var orderDirty = false, hiddenDirty = false, healthDirty = false;
   var view = el("div", {class:"view"});
   var saveBtn = el("button", {type:"button", class:"btn primary sm", disabled:true, onclick:function(){ saveProviders(draft, saveBtn); }}, "Save providers");
   var body = el("div", {id:"providers-body"});
 
-  function probeProviderBtn(p){
+  function healthProviderBtn(p){
     return el("button", {type:"button", class:"btn ghost sm",
       "aria-label":"Check " + p.name + " now",
       title:"Check this provider now, even if scheduled checks are off",
-      onclick:function(){ startProbeProvider(p.key, this); }}, "Probe");
+      onclick:function(){ startHealthProvider(p.key, this); }}, "Health");
   }
   function dashBtn(p){
     return el("button", {type:"button", class:"btn ghost sm",
@@ -1507,14 +1507,14 @@ function mountProviders(providers){
     });
     return el("label", {class:"switch"}, toggle, el("span", {class:"track"}), word);
   }
-  function scheduledProbe(i){
+  function scheduledHealth(i){
     var p = draft[i];
-    var toggle = el("input", {type:"checkbox", checked: !p.no_probe, "aria-label":"Scheduled checks for " + p.name});
-    var word = el("span", null, p.no_probe ? "checks off" : "checks on");
+    var toggle = el("input", {type:"checkbox", checked: !p.no_health, "aria-label":"Scheduled checks for " + p.name});
+    var word = el("span", null, p.no_health ? "checks off" : "checks on");
     toggle.addEventListener("change", function () {
-      draft[i].no_probe = !toggle.checked;
-      word.textContent = draft[i].no_probe ? "checks off" : "checks on";
-      probeDirty = true; saveBtn.disabled = false;
+      draft[i].no_health = !toggle.checked;
+      word.textContent = draft[i].no_health ? "checks off" : "checks on";
+      healthDirty = true; saveBtn.disabled = false;
     });
     return el("label", {class:"switch"}, toggle, el("span", {class:"track"}), word);
   }
@@ -1529,7 +1529,7 @@ function mountProviders(providers){
   function paint(){
     // One row per provider: merge-order arrows, identity (label/name +
     // addr/origin), a compact meta line, state, then the everyday controls
-    // (visibility/checks switches, Probe, Dashboard) right-aligned. Label
+    // (visibility/checks switches, Health, Dashboard) right-aligned. Label
     // and dashboard-port override live behind the gear, expanded as a
     // full-width panel under the row — present in one click, invisible
     // otherwise. Order is row position: arrows swap drafts and repaint;
@@ -1565,8 +1565,8 @@ function mountProviders(providers){
         el("div", {class:"prov-meta"}, metaParts),
         state,
         el("div", {class:"prov-controls"},
-          visibility(i), scheduledProbe(i),
-          el("div", {class:"row-actions"}, probeProviderBtn(p), dashBtn(p), gear)),
+          visibility(i), scheduledHealth(i),
+          el("div", {class:"row-actions"}, healthProviderBtn(p), dashBtn(p), gear)),
         portPanel);
       rows.appendChild(card);
     });
@@ -1594,12 +1594,12 @@ async function saveProviders(draft, btn){
   try {
     var order = draft.map(function (p) { return p.key; });
     var hidden = draft.filter(function (p) { return p.hidden; }).map(function (p) { return p.key; });
-    var noProbe = draft.filter(function (p) { return p.no_probe; }).map(function (p) { return p.key; });
+    var noHealth = draft.filter(function (p) { return p.no_health; }).map(function (p) { return p.key; });
     var dashPorts = {};
     draft.forEach(function (p) { dashPorts[p.key] = Number(p.dashboard_port) || 0; });
     var labels = {};
     draft.forEach(function (p) { labels[p.key] = String(p.label || ""); });
-    await api("/providers", {method:"PUT", body:{order: order, hidden: hidden, no_probe: noProbe, dashboard_ports: dashPorts, labels: labels}});
+    await api("/providers", {method:"PUT", body:{order: order, hidden: hidden, no_health: noHealth, dashboard_ports: dashPorts, labels: labels}});
     toast("Providers saved.", "success");
     renderRoute();
   } catch (err) { toast(apiErrorMessage(err), "error"); btn.disabled = false; }
@@ -1743,9 +1743,9 @@ async function copyText(text){
   catch (err) { toast("Copy failed; select the token manually.", "error"); }
 }
 
-// modelStateCell and probeLabel are top-level (not nested in mountModels) so
-// paintProbes can rebuild them live during a sweep. They carry dataset hooks
-// (stateId / probeId) for the in-place updates.
+// modelStateCell and healthLabel are top-level (not nested in mountModels) so
+// paintHealth can rebuild them live during a sweep. They carry dataset hooks
+// (stateId / healthId) for the in-place updates.
 function modelStateCell(m, providerHidden){
   var mark;
   if (providerHidden) mark = statusMark("idle", "provider hidden");
@@ -1763,10 +1763,10 @@ function modelStateCell(m, providerHidden){
   mark.dataset.stateId = m.model;
   return mark;
 }
-function probeLabel(m){
-  var p = m.probe;
+function healthLabel(m){
+  var p = m.health;
   if (!p) return el("span", {class:"muted small"}, "never");
-  var attrs = {class:"probe-cell", dataset:{probeId: m.model}};
+  var attrs = {class:"health-cell", dataset:{healthId: m.model}};
   var checks = Number(p.checks) || 0;
   var tip = p.ok ? (p.ms ? "passed in " + p.ms + "ms" : "passed") : (p.error || "failed");
   if (checks > 1) tip += " · " + fmtNum(checks) + " checks";
@@ -1785,10 +1785,10 @@ function mountModels(data){
 
   var hits = el("span", {class:"badge-num", id:"models-hits"});
   var probing = data.probing || {};
-  var probeAllBtn = el("button", {type:"button", class:"btn ghost sm", id:"probe-all", "aria-label":"Check every served model",
-    onclick:function(){ startProbe([], this); }}, "Probe all");
-  probeAllBtn.disabled = !!probing.running;
-  var statusBadge = el("span", {class:"badge-num", id:"probe-status"});
+  var healthAllBtn = el("button", {type:"button", class:"btn ghost sm", id:"health-all", "aria-label":"Check every served model",
+    onclick:function(){ startHealth([], this); }}, "Health all");
+  healthAllBtn.disabled = !!probing.running;
+  var statusBadge = el("span", {class:"badge-num", id:"health-status"});
   var failedModels = Array.isArray(data.failed_models) ? data.failed_models : [];
   statusBadge.textContent = probing.running
     ? "checking " + fmtNum(probing.done) + " / " + fmtNum(probing.total)
@@ -1808,7 +1808,7 @@ function mountModels(data){
   view.appendChild(el("section", {class:"panel"},
     el("div", {class:"panel-head tools-wrap"},
       el("h2", null, "Catalog"),
-      el("div", {class:"tools"}, statusBadge, hits, hideFailedBtn, probeAllBtn, filterInput)),
+      el("div", {class:"tools"}, statusBadge, hits, hideFailedBtn, healthAllBtn, filterInput)),
     body));
 
   function matches(m, q){
@@ -1836,41 +1836,41 @@ function mountModels(data){
   // checksSwitch toggles scheduled probing for one provider straight from the
   // Models page; the Providers page owns the same preference.
   function checksSwitch(g){
-    var toggle = el("input", {type:"checkbox", checked: !g.no_probe,
+    var toggle = el("input", {type:"checkbox", checked: !g.no_health,
       "aria-label":"Scheduled checks for " + g.provider});
-    var word = el("span", null, g.no_probe ? "checks off" : "checks on");
+    var word = el("span", null, g.no_health ? "checks off" : "checks on");
     toggle.addEventListener("change", function () {
       var enabled = toggle.checked;
       word.textContent = enabled ? "checks on" : "checks off";
       setProviderChecks(g, !enabled, toggle, word);
     });
-    return el("label", {class:"switch", title:"Scheduled probes for this provider"}, toggle, el("span", {class:"track"}), word);
+    return el("label", {class:"switch", title:"Scheduled health for this provider"}, toggle, el("span", {class:"track"}), word);
   }
 
-  async function setProviderChecks(g, noProbe, toggle, word){
+  async function setProviderChecks(g, noHealth, toggle, word){
     toggle.disabled = true;
     var order = groups.map(function (x) { return x.addr; });
     var hidden = groups.filter(function (x) { return x.hidden; }).map(function (x) { return x.addr; });
-    var noProbeList = groups.filter(function (x) { return x.addr === g.addr ? noProbe : x.no_probe; })
+    var noHealthList = groups.filter(function (x) { return x.addr === g.addr ? noHealth : x.no_health; })
       .map(function (x) { return x.addr; });
     try {
-      await api("/providers", {method:"PUT", body:{order: order, hidden: hidden, no_probe: noProbeList}});
-      g.no_probe = noProbe;
-      toast(noProbe ? "Scheduled checks off for " + g.provider + "." : "Scheduled checks on for " + g.provider + ".", "success");
+      await api("/providers", {method:"PUT", body:{order: order, hidden: hidden, no_health: noHealthList}});
+      g.no_health = noHealth;
+      toast(noHealth ? "Scheduled checks off for " + g.provider + "." : "Scheduled checks on for " + g.provider + ".", "success");
     } catch (err) {
       toast(apiErrorMessage(err), "error");
-      g.no_probe = !noProbe;
-      if (toggle) toggle.checked = !noProbe;
-      if (word) word.textContent = g.no_probe ? "checks off" : "checks on";
+      g.no_health = !noHealth;
+      if (toggle) toggle.checked = !noHealth;
+      if (word) word.textContent = g.no_health ? "checks off" : "checks on";
     } finally {
       if (toggle) toggle.disabled = false;
     }
   }
 
 
-  function probeBtn(m){
+  function healthBtn(m){
     return el("button", {type:"button", class:"btn ghost sm", "aria-label":"Check " + m.model,
-      onclick:function(){ startProbe([m.model], this); }}, "Probe");
+      onclick:function(){ startHealth([m.model], this); }}, "Health");
   }
   function slugBtn(m){
     return el("button", {type:"button", class:"btn ghost sm", "aria-label":"Override AA slug for " + m.model,
@@ -1881,10 +1881,10 @@ function mountModels(data){
       el("span", {class:"catno"}, "C" + ("0" + (i + 1)).slice(-2)),
       el("span", {class:"mono model-id"}, m.model),
       slugCell(m),
-      probeLabel(m),
+      healthLabel(m),
       modelStateCell(m, m.provider_hidden),
       el("label", {class:"switch"}, toggleFor(m), el("span", {class:"track"})),
-      el("div", {class:"row-actions"}, probeBtn(m), slugBtn(m))
+      el("div", {class:"row-actions"}, healthBtn(m), slugBtn(m))
     ];
   }
   function stackedRow(m, i){
@@ -1898,8 +1898,8 @@ function mountModels(data){
         el("span", {class:"mono model-id"}, m.model),
         m.provider_hidden ? statusMark("idle", "provider hidden") : null),
       el("div", {class:"entry-sub"}, m.slug ? (m.slug + " · " + sourceWord(m)) : "no AA entry"),
-      el("div", {class:"entry-sub"}, probeLabel(m)),
-      el("div", {class:"model-actions"}, words, el("div", {class:"row-actions"}, probeBtn(m), slugBtn(m))));
+      el("div", {class:"entry-sub"}, healthLabel(m)),
+      el("div", {class:"model-actions"}, words, el("div", {class:"row-actions"}, healthBtn(m), slugBtn(m))));
   }
 
   function paint(){
@@ -1916,7 +1916,7 @@ function mountModels(data){
         el("button", {type:"button", class:"btn ghost sm", disabled: !!probing.running,
           "aria-label":"Check provider " + fmtString(g.provider) + " now",
           title:"Check this provider now, even if scheduled checks are off",
-          onclick:function(){ startProbeProvider(g.addr, this); }}, "Probe"),
+          onclick:function(){ startHealthProvider(g.addr, this); }}, "Health"),
         statusMark(g.hidden ? "idle" : (g.up ? "up" : "down"), g.hidden ? "provider hidden" : (g.up ? "serving" : "down")),
         el("span", {class:"badge-num"}, list.length + (list.length === 1 ? " model" : " models")));
       var head = el("div", {class:"panel-head"},
@@ -1927,7 +1927,7 @@ function mountModels(data){
         inner = el("div", {class:"ledger"});
         list.forEach(function (m) { inner.appendChild(stackedRow(m, counter++)); });
       } else {
-        inner = dataTable(null, ["No.", "Model", "AA slug", "Probe", "State", "Shown", "Actions"],
+        inner = dataTable(null, ["No.", "Model", "AA slug", "Health", "State", "Shown", "Actions"],
           list.map(function (m) { return row(m, counter++); }), {hideSm: [2], right: [5], className: "model-tbl"});
       }
       panels.push(el("section", {class:"panel"}, head, inner));
@@ -1940,77 +1940,77 @@ function mountModels(data){
     body.replaceChildren.apply(body, panels);
   }
   paint();
-  if (probing.running) pollProbe();
+  if (probing.running) pollHealth();
   return view;
 }
 
-var probePoll = null;
-async function startProbe(models, btn){
+var healthPoll = null;
+async function startHealth(models, btn){
   if (btn) btn.disabled = true;
   try {
-    await api("/probe", {method:"POST", body:{models: models}});
+    await api("/health", {method:"POST", body:{models: models}});
     toast(models.length ? "Checking model…" : "Checking every served model…", "info");
     renderRoute();
-    pollProbe();
+    pollHealth();
   } catch (err) {
     toast(apiErrorMessage(err), "error");
     if (btn) btn.disabled = false;
   }
 }
-// startProbeProvider is the manual override: check one provider now even when
+// startHealthProvider is the manual override: check one provider now even when
 // its scheduled checks are off.
-async function startProbeProvider(addr, btn){
+async function startHealthProvider(addr, btn){
   if (btn) btn.disabled = true;
   try {
-    await api("/probe", {method:"POST", body:{provider: addr}});
+    await api("/health", {method:"POST", body:{provider: addr}});
     toast("Checking provider models…", "info");
     renderRoute();
-    pollProbe();
+    pollHealth();
   } catch (err) {
     toast(apiErrorMessage(err), "error");
     if (btn) btn.disabled = false;
   }
 }
-// pollProbe refreshes probe cells in place: no route re-render, so scroll,
+// pollHealth refreshes health cells in place: no route re-render, so scroll,
 // filter text and focus survive a sweep.
-function pollProbe(){
-  if (probePoll) clearTimeout(probePoll);
-  probePoll = setTimeout(async function(){
-    if (state.route !== "models") { probePoll = null; return; }
+function pollHealth(){
+  if (healthPoll) clearTimeout(healthPoll);
+  healthPoll = setTimeout(async function(){
+    if (state.route !== "models") { healthPoll = null; return; }
     try {
       var data = await api("/models");
       var p = data.probing || {};
       if (!p.running) {
         // Sweep finished: repaint the route so stats, served/hidden states,
         // and the Hide-failed button (fresh closure list) are all current.
-        probePoll = null;
+        healthPoll = null;
         renderRoute();
         return;
       }
-      paintProbes(data);
-      pollProbe();
+      paintHealth(data);
+      pollHealth();
     } catch (err) {
-      probePoll = null;
+      healthPoll = null;
       if (!(err && err.status === 401)) toast(apiErrorMessage(err), "error");
     }
   }, 2500);
 }
-function paintProbes(data){
+function paintHealth(data){
   var groups = Array.isArray(data.groups) ? data.groups : [];
   var probing = data.probing || {};
   var running = !!probing.running;
-  var status = document.getElementById("probe-status");
+  var status = document.getElementById("health-status");
   if (status) {
     status.textContent = running
       ? "checking " + fmtNum(probing.done) + " / " + fmtNum(probing.total)
       : "";
   }
-  var allBtn = document.getElementById("probe-all");
+  var allBtn = document.getElementById("health-all");
   if (allBtn) allBtn.disabled = running;
-  // Per-row Probe buttons (and the provider Probe buttons in the group
+  // Per-row Health buttons (and the provider Health buttons in the group
   // headers) share the running state: a second sweep would 409 anyway.
   document.querySelectorAll("#view button").forEach(function (b) {
-    if (b.textContent === "Probe") b.disabled = running;
+    if (b.textContent === "Health") b.disabled = running;
   });
 
   var hits = document.getElementById("models-hits");
@@ -2028,14 +2028,14 @@ function paintProbes(data){
       : (fmtNum(data.total || 0) + " models · " + fmtNum(data.hidden || 0) + " hidden");
   }
 
-  var cells = document.querySelectorAll("#view .probe-cell");
+  var cells = document.querySelectorAll("#view .health-cell");
   var stateCells = document.querySelectorAll("#view .state-cell");
   var wordCells = document.querySelectorAll("#view .state-word");
   groups.forEach(function (g) {
     (g.models || []).forEach(function (m) {
-      var fresh = probeLabel(m);
+      var fresh = healthLabel(m);
       for (var i = 0; i < cells.length; i++) {
-        if (cells[i].dataset && cells[i].dataset.probeId === m.model) {
+        if (cells[i].dataset && cells[i].dataset.healthId === m.model) {
           cells[i].replaceChildren.apply(cells[i], Array.prototype.slice.call(fresh.cloneNode(true).childNodes));
           if (fresh.getAttribute("data-tip")) {
             cells[i].setAttribute("data-tip", fresh.getAttribute("data-tip"));
@@ -2648,7 +2648,7 @@ function mountRoutesBoards(routesData, routeOrders){
     if (state.rankings.hideDisabled) shown = shown.filter(function (e) { return !disabledEntry(e); });
     function boardStateCell(e){
       if (!e.state) return el("span", {class:"muted"}, "—");
-      var cell = el("span", {class:"probe-cell"}, routingStateMark(e));
+      var cell = el("span", {class:"health-cell"}, routingStateMark(e));
       if (e.latency_ms) cell.appendChild(el("span", {class:"small muted"}, fmtMs(e.latency_ms)));
       return cell;
     }

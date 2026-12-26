@@ -65,9 +65,9 @@ type device struct {
 type providerPref struct {
 	Hidden bool `json:"hidden"`
 	Order  int  `json:"order"`
-	// NoProbe excludes this provider's models from scheduled functional checks.
-	// The operator can always probe one by hand from the Models screen.
-	NoProbe bool `json:"no_probe,omitempty"`
+	// NoHealth excludes this provider's models from scheduled functional checks.
+	// The operator can always health one by hand from the Models screen.
+	NoHealth bool `json:"no_probe,omitempty"`
 	// DashboardPort overrides the port the provider's web dashboard is served
 	// on (embedded via /dash/provider-dash/). Zero means the provider's API port.
 	DashboardPort int `json:"dashboard_port,omitempty"`
@@ -77,7 +77,7 @@ type providerPref struct {
 }
 
 // Hide reasons. A manual hide is the operator's decision and stays; an auto
-// hide may be undone by the probe flow once the model recovers.
+// hide may be undone by the health flow once the model recovers.
 const (
 	hideManual = "manual"
 	hideAuto   = "auto"
@@ -132,9 +132,9 @@ type routingPolicy struct {
 	FirstTokenTimeoutMS int64 `json:"first_token_timeout_ms"`
 }
 
-// probeRecord is the outcome of the last functional check for one model: a
+// healthRecord is the outcome of the last functional check for one model: a
 // minimal "hi" chat completion sent straight to the provider that serves it.
-type probeRecord struct {
+type healthRecord struct {
 	At     time.Time `json:"at"`
 	OK     bool      `json:"ok"`
 	MS     int64     `json:"ms"`
@@ -143,7 +143,7 @@ type probeRecord struct {
 	// Streak is the number of consecutive OK checks; a failure resets it.
 	Streak int `json:"streak,omitempty"`
 	// Checks counts every observation recorded for this model — scheduled
-	// checks, manual probes and real served requests alike, passed or failed.
+	// checks, manual health and real served requests alike, passed or failed.
 	Checks int `json:"checks,omitempty"`
 	// Addr is the provider that produced this record (empty on legacy
 	// records written before per-provider tagging). Health synthesis only
@@ -167,7 +167,7 @@ type stateFile struct {
 	Devices       []*device                `json:"devices"`
 	Providers     map[string]*providerPref `json:"providers"`
 	Models        map[string]*modelPref    `json:"models"`
-	Probes        map[string]*probeRecord  `json:"probes"`
+	Health        map[string]*healthRecord  `json:"probes"`
 	AutoRoutes    map[string]*autoRoute    `json:"auto_routes"`
 	Routing       *routingPolicy           `json:"routing,omitempty"`
 	Aliases       map[string]string        `json:"aliases"`
@@ -201,7 +201,7 @@ func openStore(path string) *store {
 		Version:     stateVersion,
 		Providers:   map[string]*providerPref{},
 		Models:      map[string]*modelPref{},
-		Probes:      map[string]*probeRecord{},
+		Health:      map[string]*healthRecord{},
 		AutoRoutes:  map[string]*autoRoute{},
 		Aliases:     map[string]string{},
 		RequestsDay: map[string]int64{},
@@ -230,8 +230,8 @@ func openStore(path string) *store {
 	if st.Models == nil {
 		st.Models = map[string]*modelPref{}
 	}
-	if st.Probes == nil {
-		st.Probes = map[string]*probeRecord{}
+	if st.Health == nil {
+		st.Health = map[string]*healthRecord{}
 	}
 	if st.AutoRoutes == nil {
 		st.AutoRoutes = map[string]*autoRoute{}
@@ -574,9 +574,9 @@ func (s *store) setProviderPrefs(order []string, hidden []string) {
 	s.setProviderPrefsAll(order, hidden, nil)
 }
 
-// setProviderPrefsAll applies order, visibility and the scheduled-probe switch in
-// one write. noProbe lists the providers whose models scheduled checks skip.
-func (s *store) setProviderPrefsAll(order, hidden, noProbe []string) {
+// setProviderPrefsAll applies order, visibility and the scheduled-health switch in
+// one write. noHealth lists the providers whose models scheduled checks skip.
+func (s *store) setProviderPrefsAll(order, hidden, noHealth []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.st.Providers == nil {
@@ -595,13 +595,13 @@ func (s *store) setProviderPrefsAll(order, hidden, noProbe []string) {
 	}
 	for k := range s.st.Providers {
 		s.st.Providers[k].Hidden = false
-		s.st.Providers[k].NoProbe = false
+		s.st.Providers[k].NoHealth = false
 	}
 	for _, k := range hidden {
 		ensure(k).Hidden = true
 	}
-	for _, k := range noProbe {
-		ensure(k).NoProbe = true
+	for _, k := range noHealth {
+		ensure(k).NoHealth = true
 	}
 	s.markDirtyLocked()
 }
@@ -648,12 +648,12 @@ func (s *store) setProviderLabels(labels map[string]string) {
 	s.markDirtyLocked()
 }
 
-// probeDisabled reports whether scheduled checks skip this provider address.
-func (s *store) probeDisabled(addr string) bool {
+// healthDisabled reports whether scheduled checks skip this provider address.
+func (s *store) healthDisabled(addr string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	p := s.st.Providers[addr]
-	return p != nil && p.NoProbe
+	return p != nil && p.NoHealth
 }
 
 // ---------------------------------------------------------------- models
@@ -678,7 +678,7 @@ func (s *store) setModelHidden(ids []string, hidden bool) {
 }
 
 // setModelHiddenAuto hides or shows models. auto marks the hide as reversible by
-// the probe flow; showing always clears the record.
+// the health flow; showing always clears the record.
 func (s *store) setModelHiddenAuto(ids []string, hidden, auto bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -717,20 +717,20 @@ func (s *store) hideReason(id string) string {
 	return hideManual
 }
 
-// autoHidden reports whether this id is hidden only because a probe failed.
+// autoHidden reports whether this id is hidden only because a health failed.
 func (s *store) autoHidden(id string) bool {
 	return s.hideReason(id) == hideAuto
 }
 
-// setProbe records the result of a functional check. The first OK starts a
+// setHealth records the result of a functional check. The first OK starts a
 // streak of one, each later OK extends it, and any failure resets it.
-func (s *store) setProbe(id string, r probeRecord) {
+func (s *store) setHealth(id string, r healthRecord) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.st.Probes == nil {
-		s.st.Probes = map[string]*probeRecord{}
+	if s.st.Health == nil {
+		s.st.Health = map[string]*healthRecord{}
 	}
-	prev := s.st.Probes[id]
+	prev := s.st.Health[id]
 	if prev != nil {
 		r.Checks = prev.Checks + 1
 	} else {
@@ -745,16 +745,16 @@ func (s *store) setProbe(id string, r probeRecord) {
 		r.Streak = 1
 	}
 	rec := r
-	s.st.Probes[id] = &rec
+	s.st.Health[id] = &rec
 	s.markDirtyLocked()
 }
 
-// probes returns a copy of every stored probe result.
-func (s *store) probes() map[string]probeRecord {
+// health returns a copy of every stored health result.
+func (s *store) health() map[string]healthRecord {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make(map[string]probeRecord, len(s.st.Probes))
-	for id, r := range s.st.Probes {
+	out := make(map[string]healthRecord, len(s.st.Health))
+	for id, r := range s.st.Health {
 		if r != nil {
 			out[id] = *r
 		}
@@ -762,14 +762,14 @@ func (s *store) probes() map[string]probeRecord {
 	return out
 }
 
-// pruneProbes drops results for models the catalog no longer carries.
-func (s *store) pruneProbes(keep map[string]bool) int {
+// pruneHealth drops results for models the catalog no longer carries.
+func (s *store) pruneHealth(keep map[string]bool) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dropped := 0
-	for id := range s.st.Probes {
+	for id := range s.st.Health {
 		if !keep[id] {
-			delete(s.st.Probes, id)
+			delete(s.st.Health, id)
 			dropped++
 		}
 	}

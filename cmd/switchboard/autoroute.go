@@ -207,7 +207,7 @@ func (g *gateway) autoRouteBoardEntries(cat autoRouteCategory) []boardEntry {
 // the health-first order in sortCandidates (score is identical there).
 func sortRouteEntries(g *gateway, entries []boardEntry) {
 	snap := g.snap.Load()
-	probes := g.probeMap()
+	health := g.healthMap()
 	var learned map[string]candHealth
 	if g.router != nil {
 		learned = g.router.snapshot()
@@ -219,7 +219,7 @@ func sortRouteEntries(g *gateway, entries []boardEntry) {
 	type scored struct {
 		e       boardEntry
 		h       candHealth
-		rec     *probeRecord
+		rec     *healthRecord
 		provIdx int
 	}
 	decorated := make([]scored, len(entries))
@@ -227,7 +227,7 @@ func sortRouteEntries(g *gateway, entries []boardEntry) {
 		// Model-level health is its best provider's: a cooled winner must
 		// not sink a model whose sibling provider is healthy. The same best
 		// provider's position breaks ordering ties below.
-		h, rec, addr := bestModelHealth(g, snap, e.Model, learned, probes, now)
+		h, rec, addr := bestModelHealth(g, snap, e.Model, learned, health, now)
 		pi := len(entries)
 		if snap != nil {
 			pi = g.providerIndex(snap, addr)

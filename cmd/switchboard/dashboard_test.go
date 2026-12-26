@@ -43,8 +43,8 @@ func testGateway(t *testing.T) (*gateway, *stubBot, string) {
 		router: newRouteHealthMap(),
 	}
 	g.dash = newDashAuth("hunter2", st, bot)
-	g.checker = newProber(g)
-	g.feed = newProbeFeed()
+	g.checker = newHealthChecker(g)
+	g.feed = newHealthFeed()
 	g.snap.Store(&snapshot{models: map[string]*upstream{}, entries: map[string]json.RawMessage{}})
 	if boot == nil || !boot.Bootstrap {
 		t.Fatal("bootstrap token not mirrored into store")
@@ -424,7 +424,7 @@ func TestGatewayInteractionApproval(t *testing.T) {
 	}
 
 	// Login prompt carries two buttons with the right custom ids.
-	if _, err := bot.sendLoginPrompt("abc123", "A1B2C3", "probe", "1.2.3.4", "curl"); err != nil {
+	if _, err := bot.sendLoginPrompt("abc123", "A1B2C3", "health", "1.2.3.4", "curl"); err != nil {
 		t.Fatalf("prompt: %v", err)
 	}
 	comps, _ := posted.body["components"].([]any)
@@ -650,11 +650,11 @@ func TestModelsEndpoint(t *testing.T) {
 		t.Fatal("model still hidden after show")
 	}
 
-	// A failed probe surfaces as a bulk-hide candidate; a hidden failing model
+	// A failed health surfaces as a bulk-hide candidate; a hidden failing model
 	// is not, because hiding it again would be a no-op.
-	g.store.setProbe("gamma-free", probeRecord{At: time.Now().UTC(), Status: 500, Error: "boom"})
-	g.store.setProbe("alpha-free", probeRecord{At: time.Now().UTC(), OK: true, MS: 10})
-	g.store.setProbe("beta-free", probeRecord{At: time.Now().UTC(), Status: 502, Error: "gone"})
+	g.store.setHealth("gamma-free", healthRecord{At: time.Now().UTC(), Status: 500, Error: "boom"})
+	g.store.setHealth("alpha-free", healthRecord{At: time.Now().UTC(), OK: true, MS: 10})
+	g.store.setHealth("beta-free", healthRecord{At: time.Now().UTC(), Status: 502, Error: "gone"})
 	g.store.setModelHidden([]string{"beta-free"}, true)
 	rec = dashReq(g, http.MethodGet, "/dash/api/models", "", cookies, fp)
 	var withFailed struct {
@@ -692,7 +692,7 @@ func TestModelPrefsPersistAndAliasOverrides(t *testing.T) {
 	}
 }
 
-func TestProbeEndpoint(t *testing.T) {
+func TestHealthEndpoint(t *testing.T) {
 	g, bot, _ := testGateway(t)
 	// A provider that answers /v1/chat/completions like a real gateway.
 	var gotPath, gotAuth string
@@ -714,37 +714,37 @@ func TestProbeEndpoint(t *testing.T) {
 	fp := "0123456789abcdef0123456789abcdef"
 	cookies := loginOnce(t, g, bot, fp)
 
-	if rec := dashReq(g, http.MethodPost, "/dash/api/probe", `{"models":["alpha-free"]}`, nil, fp); rec.Code != 401 {
-		t.Fatalf("unauth probe: %d", rec.Code)
+	if rec := dashReq(g, http.MethodPost, "/dash/api/health", `{"models":["alpha-free"]}`, nil, fp); rec.Code != 401 {
+		t.Fatalf("unauth health: %d", rec.Code)
 	}
-	if rec := dashReq(g, http.MethodPost, "/dash/api/probe", `{"models":["nope"]}`, cookies, fp); rec.Code != 400 {
+	if rec := dashReq(g, http.MethodPost, "/dash/api/health", `{"models":["nope"]}`, cookies, fp); rec.Code != 400 {
 		t.Fatalf("unknown model: %d", rec.Code)
 	}
-	rec := dashReq(g, http.MethodPost, "/dash/api/probe", `{"models":["alpha-free"]}`, cookies, fp)
+	rec := dashReq(g, http.MethodPost, "/dash/api/health", `{"models":["alpha-free"]}`, cookies, fp)
 	if rec.Code != 202 {
-		t.Fatalf("probe start: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("health start: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// Wait for the background sweep to persist its result.
-	var rec2 probeRecord
+	var rec2 healthRecord
 	for i := 0; i < 100; i++ {
-		if probes := g.store.probes(); len(probes) == 1 {
-			rec2 = probes["alpha-free"]
+		if health := g.store.health(); len(health) == 1 {
+			rec2 = health["alpha-free"]
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	if !rec2.OK {
-		t.Fatalf("probe record = %+v", rec2)
+		t.Fatalf("health record = %+v", rec2)
 	}
 	if gotPath != "/v1/chat/completions" {
-		t.Fatalf("probe path = %q", gotPath)
+		t.Fatalf("health path = %q", gotPath)
 	}
 	if gotAuth != "Bearer upstream-key" {
-		t.Fatalf("probe auth = %q", gotAuth)
+		t.Fatalf("health auth = %q", gotAuth)
 	}
 	if gotBody["model"] != "alpha-free" || gotBody["stream"] != false {
-		t.Fatalf("probe body = %+v", gotBody)
+		t.Fatalf("health body = %+v", gotBody)
 	}
 	msgs, _ := gotBody["messages"].([]any)
 	if len(msgs) != 1 {
@@ -760,19 +760,19 @@ func TestProbeEndpoint(t *testing.T) {
 		Groups []struct {
 			Models []struct {
 				Model string       `json:"model"`
-				Probe *probeRecord `json:"probe"`
+				Health *healthRecord `json:"health"`
 			} `json:"models"`
 		} `json:"groups"`
 	}
 	if err := json.Unmarshal(recModels.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Groups) != 1 || body.Groups[0].Models[0].Probe == nil || !body.Groups[0].Models[0].Probe.OK {
-		t.Fatalf("models payload probe = %+v", body)
+	if len(body.Groups) != 1 || body.Groups[0].Models[0].Health == nil || !body.Groups[0].Models[0].Health.OK {
+		t.Fatalf("models payload health = %+v", body)
 	}
 }
 
-func TestProbeFailureRecorded(t *testing.T) {
+func TestHealthFailureRecorded(t *testing.T) {
 	g, _, _ := testGateway(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
@@ -785,7 +785,7 @@ func TestProbeFailureRecorded(t *testing.T) {
 	g.snap.Store(snap)
 
 	// A plain chat completion that is not a completion must fail too.
-	rec := g.probeModel(context.Background(), "broken-free")
+	rec := g.checkModel(context.Background(), "broken-free")
 	if rec.OK || rec.Status != http.StatusBadGateway {
 		t.Fatalf("record = %+v", rec)
 	}
@@ -793,7 +793,7 @@ func TestProbeFailureRecorded(t *testing.T) {
 		t.Fatalf("error text = %q", rec.Error)
 	}
 
-	if rec := g.probeModel(context.Background(), "missing-free"); rec.OK || rec.Error == "" {
+	if rec := g.checkModel(context.Background(), "missing-free"); rec.OK || rec.Error == "" {
 		t.Fatalf("unknown model record = %+v", rec)
 	}
 }
@@ -825,7 +825,7 @@ func mustURL(t *testing.T, raw string) *url.URL {
 	return u
 }
 
-func TestAutoHiddenRestoresOnPassingProbe(t *testing.T) {
+func TestAutoHiddenRestoresOnPassingHealth(t *testing.T) {
 	g, _, _ := testGateway(t)
 	u := &upstream{name: "local:2455", addr: "127.0.0.1:2455", models: []string{"a-free", "b-free", "c-free"},
 		entries: map[string]json.RawMessage{}}
@@ -844,10 +844,10 @@ func TestAutoHiddenRestoresOnPassingProbe(t *testing.T) {
 	if g.store.autoHidden("c-free") {
 		t.Fatal("c-free must not be auto-hidden")
 	}
-	g.store.setProbe("a-free", probeRecord{OK: true, MS: 12})
-	g.store.setProbe("b-free", probeRecord{Status: 500, Error: "boom"})
-	g.store.setProbe("c-free", probeRecord{OK: true, MS: 9})
-	g.store.setProbe("c-free", probeRecord{OK: true, MS: 9})
+	g.store.setHealth("a-free", healthRecord{OK: true, MS: 12})
+	g.store.setHealth("b-free", healthRecord{Status: 500, Error: "boom"})
+	g.store.setHealth("c-free", healthRecord{OK: true, MS: 9})
+	g.store.setHealth("c-free", healthRecord{OK: true, MS: 9})
 
 	g.restorePassingModels()
 
@@ -862,7 +862,7 @@ func TestAutoHiddenRestoresOnPassingProbe(t *testing.T) {
 		t.Error("manual hide must survive a passing check")
 	}
 
-	g.store.setProbe("a-free", probeRecord{OK: true, MS: 11})
+	g.store.setHealth("a-free", healthRecord{OK: true, MS: 11})
 	g.restorePassingModels()
 
 	prefs = g.store.modelPrefs()
@@ -967,7 +967,7 @@ func TestModelsPutAutoFlag(t *testing.T) {
 	}
 }
 
-func TestProviderProbeOptOut(t *testing.T) {
+func TestProviderHealthOptOut(t *testing.T) {
 	g, _, dir := testGateway(t)
 	u := &upstream{name: "quiet:9000", addr: "127.0.0.1:9000", models: []string{"quiet-free"}, entries: map[string]json.RawMessage{}}
 	u2 := &upstream{name: "loud:9001", addr: "127.0.0.1:9001", models: []string{"loud-free"}, entries: map[string]json.RawMessage{}}
@@ -977,32 +977,32 @@ func TestProviderProbeOptOut(t *testing.T) {
 
 	// Opt the quiet provider out of scheduled checks.
 	g.store.setProviderPrefsAll([]string{"127.0.0.1:9000", "127.0.0.1:9001"}, nil, []string{"127.0.0.1:9000"})
-	ids := g.probeScheduledIDs()
+	ids := g.healthScheduledIDs()
 	if len(ids) != 1 || ids[0] != "loud-free" {
 		t.Fatalf("scheduled ids = %v, want [loud-free]", ids)
 	}
 	// A bulk "check everything" sweep honours the opt-out too: hitting a
 	// gated provider with the full catalog is exactly what the opt-out exists
-	// to prevent. Explicit model ids still bypass it (dashProbe takes the list).
-	if all := g.probeAllIDs(); len(all) != 1 || all[0] != "loud-free" {
-		t.Fatalf("probeAllIDs = %v, want [loud-free]", all)
+	// to prevent. Explicit model ids still bypass it (dashHealth takes the list).
+	if all := g.healthAllIDs(); len(all) != 1 || all[0] != "loud-free" {
+		t.Fatalf("healthAllIDs = %v, want [loud-free]", all)
 	}
 
 	// Persisted with the rest of the prefs.
 	g.store.flush()
 	reopened := openStore(dir + "/state.json")
-	if !reopened.probeDisabled("127.0.0.1:9000") || reopened.probeDisabled("127.0.0.1:9001") {
+	if !reopened.healthDisabled("127.0.0.1:9000") || reopened.healthDisabled("127.0.0.1:9001") {
 		t.Fatalf("opt-out not persisted: %+v", reopened.providerPrefs())
 	}
 
 	// Turning it back on restores both.
 	g.store.setProviderPrefsAll([]string{"127.0.0.1:9000", "127.0.0.1:9001"}, nil, nil)
-	if ids := g.probeScheduledIDs(); len(ids) != 2 {
+	if ids := g.healthScheduledIDs(); len(ids) != 2 {
 		t.Fatalf("scheduled ids after re-enable = %v", ids)
 	}
 }
 
-func TestProvidersAPIAcceptsProbeOptOut(t *testing.T) {
+func TestProvidersAPIAcceptsHealthOptOut(t *testing.T) {
 	g, bot, _ := testGateway(t)
 	u := &upstream{name: "local:2455", addr: "127.0.0.1:2455", models: []string{"x-free"}, entries: map[string]json.RawMessage{}}
 	snap, _, _ := buildIndex([]*upstream{u}, map[string]providerPref{}, nil)
@@ -1037,7 +1037,7 @@ func TestDashboardRejectsCrossSiteMutation(t *testing.T) {
 	cookies := loginOnce(t, g, bot, fp)
 
 	// A page on another site is refused even with the cookie attached.
-	req := httptest.NewRequest(http.MethodPost, "/dash/api/probe", strings.NewReader(`{}`))
+	req := httptest.NewRequest(http.MethodPost, "/dash/api/health", strings.NewReader(`{}`))
 	req.Header.Set(dashFingerprintHd, fp)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
@@ -1064,13 +1064,13 @@ func TestDashboardRejectsCrossSiteMutation(t *testing.T) {
 	}
 }
 
-func TestProbeChecksCounterAndRequestEvidence(t *testing.T) {
+func TestHealthChecksCounterAndRequestEvidence(t *testing.T) {
 	g, _, _ := testGateway(t)
 
-	g.store.setProbe("m1", probeRecord{OK: true, MS: 10})
-	g.store.setProbe("m1", probeRecord{Status: 429, Error: "quota"})
-	g.store.setProbe("m1", probeRecord{OK: true, MS: 20})
-	rec := g.store.probes()["m1"]
+	g.store.setHealth("m1", healthRecord{OK: true, MS: 10})
+	g.store.setHealth("m1", healthRecord{Status: 429, Error: "quota"})
+	g.store.setHealth("m1", healthRecord{OK: true, MS: 20})
+	rec := g.store.health()["m1"]
 	if rec.Checks != 3 {
 		t.Fatalf("checks = %d, want 3 (success and failure both count)", rec.Checks)
 	}
@@ -1081,23 +1081,23 @@ func TestProbeChecksCounterAndRequestEvidence(t *testing.T) {
 	// Real traffic is evidence too: a failed request marks the model, a served
 	// one keeps the streak alive.
 	g.noteRequestOutcome("m1", "127.0.0.1:1", 502, 30, "bad gateway")
-	if r := g.store.probes()["m1"]; r.OK || r.Error == "" || r.Checks != 4 {
+	if r := g.store.health()["m1"]; r.OK || r.Error == "" || r.Checks != 4 {
 		t.Fatalf("request failure not recorded: %+v", r)
 	}
 	g.noteRequestOutcome("m1", "127.0.0.1:1", 200, 12, "")
-	if r := g.store.probes()["m1"]; !r.OK || r.Checks != 5 {
+	if r := g.store.health()["m1"]; !r.OK || r.Checks != 5 {
 		t.Fatalf("request success not recorded: %+v", r)
 	}
 	// Auto model ids are resolved before proxying; they are not observations of
 	// a real catalog model and must not be recorded.
-	before := g.store.probes()["m1"].Checks
+	before := g.store.health()["m1"].Checks
 	g.noteRequestOutcome("auto:coding", "127.0.0.1:1", 200, 5, "")
-	if after := g.store.probes()["m1"].Checks; after != before {
-		t.Fatalf("auto id leaked into probe evidence")
+	if after := g.store.health()["m1"].Checks; after != before {
+		t.Fatalf("auto id leaked into health evidence")
 	}
 }
 
-func TestModelsPayloadCarriesProbeOptOut(t *testing.T) {
+func TestModelsPayloadCarriesHealthOptOut(t *testing.T) {
 	g, bot, _ := testGateway(t)
 	u := &upstream{name: "quiet:9000", addr: "127.0.0.1:9000", models: []string{"quiet-free"}, entries: map[string]json.RawMessage{}}
 	snap, _, _ := buildIndex([]*upstream{u}, map[string]providerPref{}, nil)
@@ -1114,13 +1114,13 @@ func TestModelsPayloadCarriesProbeOptOut(t *testing.T) {
 	var payload struct {
 		Groups []struct {
 			Provider string `json:"provider"`
-			NoProbe  bool   `json:"no_probe"`
+			NoHealth  bool   `json:"no_health"`
 		} `json:"groups"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if len(payload.Groups) != 1 || !payload.Groups[0].NoProbe {
+	if len(payload.Groups) != 1 || !payload.Groups[0].NoHealth {
 		t.Fatalf("groups = %+v", payload.Groups)
 	}
 }
@@ -1206,9 +1206,9 @@ func TestDashFavicon(t *testing.T) {
 	}
 }
 
-// The live probe feed is part of the shipped page, not an optional extra.
-func TestDashPageShipsProbeFeed(t *testing.T) {
-	for _, want := range []string{`id="probe-feed"`, `id="pf-rows"`, `/api/probes/live`, `function pfConnect`, `function paintRoutes`, `function paintComposer`, `class:"route-add-inline"`, `route-models-btn`, `function forgetRoute`} {
+// The live health feed is part of the shipped page, not an optional extra.
+func TestDashPageShipsHealthFeed(t *testing.T) {
+	for _, want := range []string{`id="health-feed"`, `id="hf-rows"`, `/api/health/live`, `function hfConnect`, `function paintRoutes`, `function paintComposer`, `class:"route-add-inline"`, `route-models-btn`, `function forgetRoute`} {
 		if !strings.Contains(dashPageHTML, want) {
 			t.Fatalf("dashboard page missing %q", want)
 		}
