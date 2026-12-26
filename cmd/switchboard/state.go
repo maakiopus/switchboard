@@ -744,10 +744,16 @@ func (s *store) setHealth(id string, r healthRecord) {
 	prev := s.st.Health[id]
 	if prev != nil {
 		r.Checks = prev.Checks + 1
-		r.Recent = append([]bool{}, prev.Recent...)
-		r.Days = append([]healthDay{}, prev.Days...)
+		sameProvider := prev.Addr == "" || r.Addr == "" || prev.Addr == r.Addr
+		if sameProvider {
+			r.Recent = append([]bool{}, prev.Recent...)
+			r.Days = append([]healthDay{}, prev.Days...)
+		}
 	} else {
 		r.Checks = 1
+	}
+	if r.At.IsZero() {
+		r.At = time.Now().UTC()
 	}
 	switch {
 	case !r.OK:
@@ -762,14 +768,21 @@ func (s *store) setHealth(id string, r healthRecord) {
 		r.Recent = append([]bool{}, r.Recent[len(r.Recent)-30:]...)
 	}
 	day := r.At.UTC().Format("2006-01-02")
-	if len(r.Days) == 0 || r.Days[len(r.Days)-1].Day != day {
-		r.Days = append(r.Days, healthDay{Day: day})
+	idx := -1
+	for i := range r.Days {
+		if r.Days[i].Day == day {
+			idx = i
+			break
+		}
 	}
-	last := &r.Days[len(r.Days)-1]
+	if idx < 0 {
+		r.Days = append(r.Days, healthDay{Day: day})
+		idx = len(r.Days) - 1
+	}
 	if r.OK {
-		last.OK++
+		r.Days[idx].OK++
 	} else {
-		last.Fail++
+		r.Days[idx].Fail++
 	}
 	cutoff := r.At.UTC().AddDate(0, 0, -7).Format("2006-01-02")
 	keep := r.Days[:0]

@@ -1329,18 +1329,19 @@ func (g *gateway) candidateOut(c routeCandidate, h candHealth, rec *healthRecord
 		out["health"] = rec
 	}
 	weekOK, weekFail := 0, 0
-	if rec != nil {
+	hasWeek := false
+	if rec != nil && len(rec.Days) > 0 {
+		hasWeek = true
 		for _, d := range rec.Days {
 			weekOK += d.OK
 			weekFail += d.Fail
 		}
 	}
-	if weekOK+weekFail == 0 {
-		weekOK, weekFail = h.Successes, h.Failures
+	if hasWeek {
+		out["week_ok"] = weekOK
+		out["week_fail"] = weekFail
+		out["week_total"] = weekOK + weekFail
 	}
-	out["week_ok"] = weekOK
-	out["week_fail"] = weekFail
-	out["week_total"] = weekOK + weekFail
 	return out
 }
 

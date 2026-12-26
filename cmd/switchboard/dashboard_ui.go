@@ -2728,7 +2728,7 @@ function statusStrip(history){
   var bars = history.map(function (ok) {
     return el("span", {class:"st-bar " + (ok ? "ok" : "bad"), "aria-hidden":"true"});
   });
-  return el("span", {class:"st-strip", "data-tip":"last " + history.length + " live outcomes, oldest first", "aria-label": history.length + " recent live outcomes"}, bars);
+  return el("span", {class:"st-strip", "data-tip":"last " + history.length + " recent outcomes, oldest first", "aria-label": history.length + " recent outcomes"}, bars);
 }
 function routingHealthCell(c){
   var state = routingStateMark(c);
