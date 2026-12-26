@@ -168,10 +168,12 @@ func TestExplicitSameIDFailover(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "served") {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
 	}
-	// The model-keyed health ledger ends on the winning outcome (2 checks);
-	// the per-provider failure lives in router health below.
-	if pr := g.store.health()["m"]; !pr.OK || pr.Checks != 2 {
-		t.Fatalf("health evidence = %+v", pr)
+	// Stored health is per provider+model.
+	if pr, ok := g.store.healthFor("m", "127.0.0.1:2"); !ok || !pr.OK || pr.Checks != 1 {
+		t.Fatalf("good health evidence = %+v ok=%v", pr, ok)
+	}
+	if pr, ok := g.store.healthFor("m", "127.0.0.1:1"); !ok || pr.OK || pr.Status != http.StatusTooManyRequests {
+		t.Fatalf("busy health evidence = %+v ok=%v", pr, ok)
 	}
 	health := g.router.snapshot()
 	if h := health[routeKey("127.0.0.1:1", "m")]; h.FailStreak != 1 || h.CooldownUntil.IsZero() {

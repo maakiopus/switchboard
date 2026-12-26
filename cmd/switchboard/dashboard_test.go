@@ -728,8 +728,9 @@ func TestHealthEndpoint(t *testing.T) {
 	// Wait for the background sweep to persist its result.
 	var rec2 healthRecord
 	for i := 0; i < 100; i++ {
-		if health := g.store.health(); len(health) == 1 {
-			rec2 = health["alpha-free"]
+		health := g.store.health()
+		if r, ok := health["alpha-free"]; ok && r.Checks > 0 {
+			rec2 = r
 			break
 		}
 		time.Sleep(20 * time.Millisecond)

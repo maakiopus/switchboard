@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -733,6 +734,13 @@ func (s *store) autoHidden(id string) bool {
 	return s.hideReason(id) == hideAuto
 }
 
+func healthStoreKey(model, addr string) string {
+	if addr == "" {
+		return model
+	}
+	return model + "\x00" + addr
+}
+
 // setHealth records the result of a functional check. The first OK starts a
 // streak of one, each later OK extends it, and any failure resets it.
 func (s *store) setHealth(id string, r healthRecord) {
@@ -741,14 +749,19 @@ func (s *store) setHealth(id string, r healthRecord) {
 	if s.st.Health == nil {
 		s.st.Health = map[string]*healthRecord{}
 	}
-	prev := s.st.Health[id]
+	key := healthStoreKey(id, r.Addr)
+	prev := s.st.Health[key]
+	// Migrate legacy model-only record when provider is now known.
+	if prev == nil && r.Addr != "" {
+		if leg := s.st.Health[id]; leg != nil && (leg.Addr == "" || leg.Addr == r.Addr) {
+			prev = leg
+			delete(s.st.Health, id)
+		}
+	}
 	if prev != nil {
 		r.Checks = prev.Checks + 1
-		sameProvider := prev.Addr == "" || r.Addr == "" || prev.Addr == r.Addr
-		if sameProvider {
-			r.Recent = append([]bool{}, prev.Recent...)
-			r.Days = append([]healthDay{}, prev.Days...)
-		}
+		r.Recent = append([]bool{}, prev.Recent...)
+		r.Days = append([]healthDay{}, prev.Days...)
 	} else {
 		r.Checks = 1
 	}
@@ -793,21 +806,54 @@ func (s *store) setHealth(id string, r healthRecord) {
 	}
 	r.Days = keep
 	rec := r
-	s.st.Health[id] = &rec
+	s.st.Health[key] = &rec
 	s.markDirtyLocked()
 }
 
-// health returns a copy of every stored health result.
+func splitHealthKey(k string) (model, addr string) {
+	if i := strings.IndexByte(k, 0); i >= 0 {
+		return k[:i], k[i+1:]
+	}
+	return k, ""
+}
+
+// health returns a copy of every stored health result. It includes both
+// provider-specific keys ("model\x00addr") and a model-keyed latest view for
+// compatibility.
 func (s *store) health() map[string]healthRecord {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make(map[string]healthRecord, len(s.st.Health))
-	for id, r := range s.st.Health {
-		if r != nil {
-			out[id] = *r
+	out := make(map[string]healthRecord, len(s.st.Health)*2)
+	for k, r := range s.st.Health {
+		if r == nil {
+			continue
+		}
+		out[k] = *r
+		model, _ := splitHealthKey(k)
+		prev, ok := out[model]
+		if !ok || !r.At.Before(prev.At) {
+			out[model] = *r
 		}
 	}
 	return out
+}
+
+// healthFor returns the stored health record for a specific provider+model.
+func (s *store) healthFor(model, addr string) (healthRecord, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if addr != "" {
+		if r := s.st.Health[healthStoreKey(model, addr)]; r != nil {
+			return *r, true
+		}
+	}
+	// Legacy model-only record.
+	if r := s.st.Health[model]; r != nil {
+		if addr == "" || r.Addr == "" || r.Addr == addr {
+			return *r, true
+		}
+	}
+	return healthRecord{}, false
 }
 
 // pruneHealth drops results for models the catalog no longer carries.
@@ -815,9 +861,10 @@ func (s *store) pruneHealth(keep map[string]bool) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dropped := 0
-	for id := range s.st.Health {
-		if !keep[id] {
-			delete(s.st.Health, id)
+	for k := range s.st.Health {
+		model, _ := splitHealthKey(k)
+		if !keep[model] {
+			delete(s.st.Health, k)
 			dropped++
 		}
 	}

@@ -358,13 +358,21 @@ func bestModelHealth(g *gateway, snap *snapshot, model string, learned map[strin
 
 func healthFrom(learned map[string]candHealth, addr, model string, health map[string]healthRecord) (candHealth, *healthRecord) {
 	var rec *healthRecord
-	if r, have := health[model]; have {
-		// A record tagged with another provider describes that provider's
-		// copy only — it must not sink (or bless) this provider's candidate.
-		// Legacy untagged records apply everywhere until the next sweep.
-		if r.Addr == "" || addr == "" || r.Addr == addr {
+	if addr != "" {
+		if r, have := health[model+"\x00"+addr]; have {
 			cp := r
 			rec = &cp
+		}
+	}
+	if rec == nil {
+		if r, have := health[model]; have {
+			// A record tagged with another provider describes that provider's
+			// copy only — it must not sink (or bless) this provider's candidate.
+			// Legacy untagged records apply everywhere until the next sweep.
+			if r.Addr == "" || addr == "" || r.Addr == addr {
+				cp := r
+				rec = &cp
+			}
 		}
 	}
 	if h, ok := learned[routeKey(addr, model)]; ok {
