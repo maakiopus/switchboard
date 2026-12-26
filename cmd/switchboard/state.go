@@ -153,6 +153,17 @@ type healthRecord struct {
 	// provider opted out of scheduled checks. It is neither a success nor a
 	// failure: never persisted, fed to health, hidden or shown in the feed.
 	Skipped bool `json:"skipped,omitempty"`
+	// Recent is the last 30 outcomes (oldest first). Persisted so the
+	// dashboard can show bars across restarts.
+	Recent []bool `json:"recent,omitempty"`
+	// Days keeps per-UTC-day success/failure counts for the last 7 days.
+	Days []healthDay `json:"days,omitempty"`
+}
+
+type healthDay struct {
+	Day  string `json:"day"` // YYYY-MM-DD (UTC)
+	OK   int    `json:"ok,omitempty"`
+	Fail int    `json:"fail,omitempty"`
 }
 
 type auditEvent struct {
@@ -733,6 +744,8 @@ func (s *store) setHealth(id string, r healthRecord) {
 	prev := s.st.Health[id]
 	if prev != nil {
 		r.Checks = prev.Checks + 1
+		r.Recent = append([]bool{}, prev.Recent...)
+		r.Days = append([]healthDay{}, prev.Days...)
 	} else {
 		r.Checks = 1
 	}
@@ -744,6 +757,28 @@ func (s *store) setHealth(id string, r healthRecord) {
 	default:
 		r.Streak = 1
 	}
+	r.Recent = append(r.Recent, r.OK)
+	if len(r.Recent) > 30 {
+		r.Recent = append([]bool{}, r.Recent[len(r.Recent)-30:]...)
+	}
+	day := r.At.UTC().Format("2006-01-02")
+	if len(r.Days) == 0 || r.Days[len(r.Days)-1].Day != day {
+		r.Days = append(r.Days, healthDay{Day: day})
+	}
+	last := &r.Days[len(r.Days)-1]
+	if r.OK {
+		last.OK++
+	} else {
+		last.Fail++
+	}
+	cutoff := r.At.UTC().AddDate(0, 0, -7).Format("2006-01-02")
+	keep := r.Days[:0]
+	for _, d := range r.Days {
+		if d.Day >= cutoff {
+			keep = append(keep, d)
+		}
+	}
+	r.Days = keep
 	rec := r
 	s.st.Health[id] = &rec
 	s.markDirtyLocked()

@@ -2730,8 +2730,19 @@ function statusStrip(history){
   });
   return el("span", {class:"st-strip", "data-tip":"last " + history.length + " live outcomes, oldest first", "aria-label": history.length + " recent live outcomes"}, bars);
 }
+function routingHealthCell(c){
+  var state = routingStateMark(c);
+  var bars = statusStrip(c.history);
+  return el("div", {class:"cell-main"}, state, bars);
+}
+function routingWeekCell(c){
+  var ok = Number(c.week_ok) || 0, fail = Number(c.week_fail) || 0, total = Number(c.week_total) || (ok + fail);
+  if (!total) return el("span", {class:"muted"}, "—");
+  var pct = Math.round(ok * 100 / total);
+  return el("span", {class:"num", "data-tip": ok + " ok · " + fail + " fail (7d)"}, pct + "% · " + ok + "/" + total);
+}
 // One candidate grid everywhere (route expanders, candidates panel):
-// Model · Provider · Score · State · Latency · Success · Recent · Why.
+// Model · Provider · Score · Health · Latency · 7d · Why.
 // Score is "—" where unscored; last error rides under Why as a truncated tip.
 function routingCandidateCells(c){
   var err = fmtString(c.last_error);
@@ -2743,16 +2754,15 @@ function routingCandidateCells(c){
     el("div", {class:"cell-main"}, el("span", {class:"name ellip", "data-tip":fmtString(c.provider), tabindex:"0"}, fmtString(c.provider)),
       fmtString(c.addr) && fmtString(c.addr) !== fmtString(c.provider) ? el("span", {class:"sub mono ellip", "data-tip":fmtString(c.addr), tabindex:"0"}, fmtString(c.addr)) : null),
     el("span", {class:"num"}, c.score ? fmtNum(Number(c.score).toFixed(1)) : "—"),
-    routingStateMark(c),
+    routingHealthCell(c),
     el("span", {class:"num"}, fmtMs(c.ewma_ms)),
-    routingSuccessCell(c),
-    statusStrip(c.history),
+    routingWeekCell(c),
     why
   ];
 }
 function routingCandidateTable(cands){
   if (!cands.length) return el("div", {class:"empty"}, "No candidates.");
-  var headers = ["Model", "Provider", "Score", "State", "Latency", "Success", "Recent", "Why this order"];
+  var headers = ["Model", "Provider", "Score", "Health", "Latency", "7d", "Why this order"];
   var rows = cands.map(function (c) { return routingCandidateCells(c); });
   return dataTable(null, headers, rows, {right: [2, 4, 5], className: "cand-tbl"});
 }

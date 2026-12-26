@@ -373,7 +373,7 @@ func healthFrom(learned map[string]candHealth, addr, model string, health map[st
 	if rec == nil {
 		return candHealth{}, nil
 	}
-	h := candHealth{LastStatus: rec.Status, LastErr: rec.Error, LastAt: rec.At, EWMAms: float64(rec.MS)}
+	h := candHealth{LastStatus: rec.Status, LastErr: rec.Error, LastAt: rec.At, EWMAms: float64(rec.MS), History: append([]bool(nil), rec.Recent...)}
 	if rec.OK {
 		h.Successes = rec.Checks
 		if h.Successes == 0 {
@@ -1328,6 +1328,19 @@ func (g *gateway) candidateOut(c routeCandidate, h candHealth, rec *healthRecord
 	if rec != nil {
 		out["health"] = rec
 	}
+	weekOK, weekFail := 0, 0
+	if rec != nil {
+		for _, d := range rec.Days {
+			weekOK += d.OK
+			weekFail += d.Fail
+		}
+	}
+	if weekOK+weekFail == 0 {
+		weekOK, weekFail = h.Successes, h.Failures
+	}
+	out["week_ok"] = weekOK
+	out["week_fail"] = weekFail
+	out["week_total"] = weekOK + weekFail
 	return out
 }
 
