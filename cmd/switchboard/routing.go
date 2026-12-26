@@ -505,6 +505,9 @@ func classifyFailure(status int, detail string, retryAfter time.Duration) failCl
 		return failTerminal
 	}
 	if status >= 500 && status < 600 {
+		if quotaExhaustion(detail) {
+			return failQuota
+		}
 		return failTransient
 	}
 	if routeFailureRecordable(status, detail) {
@@ -521,6 +524,28 @@ func modelishRefusal(detail string) bool {
 		return false
 	}
 	for _, tok := range []string{"not supported", "unsupported", "not found", "does not exist", "no_plan", "model_not_found", "not available", "unavailable"} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+// quotaExhaustion reports provider/account exhaustion surfaced as 5xx (e.g.
+// tuxevil "all accounts exhausted..." / "free tier over... cooldown"), so it
+// gets quota backoff instead of a short transient retry.
+func quotaExhaustion(detail string) bool {
+	low := strings.ToLower(detail)
+	for _, tok := range []string{
+		"all accounts exhausted",
+		"free tier over",
+		"cooldown",
+		"quota",
+		"rate limit",
+		"rate-limit",
+		"too many requests",
+		"insufficient_quota",
+	} {
 		if strings.Contains(low, tok) {
 			return true
 		}
